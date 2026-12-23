@@ -22,6 +22,7 @@
 
 package io.github.dsheirer.gui.playlist.decoder;
 
+import io.github.dsheirer.gui.control.AccessibleToggleSwitch;
 import io.github.dsheirer.gui.playlist.Editor;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.config.AuxDecodeConfiguration;
@@ -35,6 +36,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -47,9 +49,16 @@ public class AuxDecoderConfigurationEditor extends Editor<AuxDecodeConfiguration
 
     private List<AuxDecoderControl> mControls = new ArrayList<>();
 
+    /**
+     * Constructs an instance
+     * @param types of auxiliary decoders to list, which are shown in alphabetical order by display name.
+     */
     public AuxDecoderConfigurationEditor(Collection<DecoderType> types)
     {
-        for(DecoderType type: types)
+        List<DecoderType> sorted = new ArrayList<>(types);
+        sorted.sort(Comparator.comparing(DecoderType::getDisplayString, String.CASE_INSENSITIVE_ORDER));
+
+        for(DecoderType type: sorted)
         {
             AuxDecoderControl control = new AuxDecoderControl(type);
             mControls.add(control);
@@ -121,6 +130,7 @@ public class AuxDecoderConfigurationEditor extends Editor<AuxDecodeConfiguration
             getChildren().add(getToggleSwitch());
 
             Label label = new Label(mDecoderType.getDisplayString());
+            label.setLabelFor(getToggleSwitch());
             GridPane.setHalignment(label, HPos.LEFT);
             GridPane.setConstraints(label, 1, 0);
             getChildren().add(label);
@@ -130,7 +140,7 @@ public class AuxDecoderConfigurationEditor extends Editor<AuxDecodeConfiguration
         {
             if(mToggleSwitch == null)
             {
-                mToggleSwitch = new ToggleSwitch();
+                mToggleSwitch = new AccessibleToggleSwitch();
                 mToggleSwitch.setDisable(true);
                 mToggleSwitch.selectedProperty().addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
             }

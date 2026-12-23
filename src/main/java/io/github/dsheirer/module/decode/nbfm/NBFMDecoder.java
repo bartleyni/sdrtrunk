@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2025 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,11 +22,10 @@ import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.channel.state.DecoderStateEvent;
 import io.github.dsheirer.channel.state.IDecoderStateEventProvider;
 import io.github.dsheirer.channel.state.State;
+import io.github.dsheirer.dsp.filter.ChannelFilterDesigner;
 import io.github.dsheirer.dsp.filter.FilterFactory;
 import io.github.dsheirer.dsp.filter.decimate.DecimationFilterFactory;
 import io.github.dsheirer.dsp.filter.decimate.IRealDecimationFilter;
-import io.github.dsheirer.dsp.filter.design.FilterDesignException;
-import io.github.dsheirer.dsp.filter.fir.FIRFilterSpecification;
 import io.github.dsheirer.dsp.filter.fir.real.IRealFilter;
 import io.github.dsheirer.dsp.filter.resample.RealResampler;
 import io.github.dsheirer.dsp.fm.FmDemodulatorFactory;
@@ -34,22 +33,31 @@ import io.github.dsheirer.dsp.fm.IDemodulator;
 import io.github.dsheirer.dsp.squelch.INoiseSquelchController;
 import io.github.dsheirer.dsp.squelch.NoiseSquelch;
 import io.github.dsheirer.dsp.squelch.NoiseSquelchState;
-import io.github.dsheirer.dsp.window.WindowType;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.SquelchControlDecoder;
+import io.github.dsheirer.module.decode.squelch.SquelchCodeState;
+import io.github.dsheirer.module.decode.squelch.ctcss.CTCSSMessage;
+import io.github.dsheirer.module.decode.squelch.dcs.DCSDecoder;
+import io.github.dsheirer.module.decode.squelch.dcs.DCSMessage;
+import io.github.dsheirer.module.decode.squelch.SquelchDecoderConfig;
+import io.github.dsheirer.module.decode.squelch.ctcss.CTCSSCode;
+import io.github.dsheirer.module.decode.squelch.ctcss.CTCSSDetector;
+import io.github.dsheirer.module.decode.squelch.dcs.DCSCode;
 import io.github.dsheirer.sample.Listener;
 import io.github.dsheirer.sample.complex.ComplexSamples;
 import io.github.dsheirer.sample.complex.IComplexSamplesListener;
 import io.github.dsheirer.sample.real.IRealBufferProvider;
 import io.github.dsheirer.source.ISourceEventListener;
 import io.github.dsheirer.source.SourceEvent;
+import io.github.dsheirer.source.tuner.channel.ChannelSpecification;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.*;
+
 /**
- * NBFM decoder with integrated noise squelch.  Demodulates complex sample buffers and feeds unfiltered, demodulated
- * audio to Noise Squelch.  Squelch operates on the noise level with open and close thresholds to pass low-noise audio
- * and block high-noise audio.  Audio is filtered and resampled to 8 kHz for downstream consumers.
+ * NBFM decoder with integrated noise squelch, channel-level squelch tone decoders.
+ *
  */
 public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventListener, IComplexSamplesListener,
         Listener<ComplexSamples>, IRealBufferProvider, IDecoderStateEventProvider, INoiseSquelchController
@@ -61,12 +69,23 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
     private final NoiseSquelch mNoiseSquelch;
     private IRealFilter mIBasebandFilter;
     private IRealFilter mQBasebandFilter;
+    /**
+     * The source has applied the channel filter (getChannelFilter()) and there's no decimation, so the configured
+     * channel filter isn't applied.  A null filter still means the decoder isn't configured.
+     */
+    private boolean mBasebandFilterSkipped;
     private IRealDecimationFilter mIDecimationFilter;
     private IRealDecimationFilter mQDecimationFilter;
     private Listener<float[]> mResampledBufferListener;
     private Listener<DecoderStateEvent> mDecoderStateEventListener;
     private RealResampler mResampler;
     private final double mChannelBandwidth;
+    private boolean mSquelchDecoderEnabled = false;
+    private List<CTCSSCode> mConfiguredCTCSSCodes = new ArrayList<>();
+    private Set<DCSCode> mConfiguredDCSCodes = new HashSet<>();
+    private CTCSSDetector mCTCSSDetector = null;
+    private DCSDecoder mDCSDetector = null;
+    private boolean mMute = true;
 
     /**
      * Constructs an instance
@@ -82,7 +101,11 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
         mNoiseSquelch = new NoiseSquelch(config.getSquelchNoiseOpenThreshold(), config.getSquelchNoiseCloseThreshold(),
                 config.getSquelchHysteresisOpenThreshold(), config.getSquelchHysteresisCloseThreshold());
 
-        //Send squelch controlled audio to the resampler and notify the decoder state that the call continues.
+         // Configure squelch code decoders
+        configureSquelchDecoders(config);
+
+        // Audio pipeline: NoiseSquelch -> Resampler -> CTCSS or DCS -> 1200 baud decoders -> HPF -> De-emphasis -> gain -> Output
+
         mNoiseSquelch.setAudioListener(audio -> {
             // if squelch is closing (it hasn't propagated yet to mute the audio)
             //  call the resampler with lastBatch set to true. This will zero pad the input buffer and ensure
@@ -94,27 +117,91 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
             else
             {
                 mResampler.resample(audio);     // this method will set lastBatch to false
-                notifyCallContinuation();
+                if (!mSquelchDecoderEnabled)
+                {
+                    notifyCallContinuation();
+                }
             }
         });
 
         //Notify the decoder state of call starts and ends
         mNoiseSquelch.setSquelchStateListener(squelchState -> {
-            if(squelchState == SquelchState.SQUELCH)
+            if(squelchState == SquelchState.SQUELCH && !mSquelchDecoderEnabled)
             {
                 notifyCallEnd();
             }
             else
             {
-                notifyCallStart();
+                // When tone filtering is enabled, delay call start until tone is matched.
+                // The call start will be triggered from ctcssDetected/dcsDetected instead.
+                if(!mSquelchDecoderEnabled)
+                {
+                    notifyCallStart();
+                }
             }
         });
     }
 
     /**
-     * Decoder type.
-     * @return type
+     * Configures the set of allowed codes from the channel decode configuration
      */
+    private void configureSquelchDecoders(DecodeConfigNBFM config)
+    {
+        mSquelchDecoderEnabled = config.isSquelchDecoderEnabled();
+
+        if(mSquelchDecoderEnabled)
+        {
+            // at the present time, only a single decoder per channel is configured, however the playlist and other
+            //  storage allows for multiple decoders per channel
+            List<SquelchDecoderConfig> decoders = config.getSquelchDecoders();
+            for(SquelchDecoderConfig decoder : decoders)
+            {
+                if(!decoder.isValid())
+                {
+                    continue;
+                }
+                switch(decoder.getSquelchType())
+                {
+                    case CTCSS:
+                        CTCSSCode ctcss = decoder.getCTCSSCode();
+                        if(ctcss != null && ctcss != CTCSSCode.UNKNOWNH)
+                        {
+                            mConfiguredCTCSSCodes.add(ctcss);
+                        }
+                        break;
+                    case DCS:
+                        DCSCode dcs = decoder.getDCSCode();
+                        if(dcs != null)
+                        {
+                            mConfiguredDCSCodes.add(dcs);
+                        }
+                        break;
+                }
+            }
+
+            // If we configured tone filtering but have no valid tones, disable it
+            if(mConfiguredCTCSSCodes.isEmpty() && mConfiguredDCSCodes.isEmpty())
+            {
+                mLog.warn("Tone filtering enabled but no valid CTCSS/DCS codes configured — disabling tone filter");
+                mSquelchDecoderEnabled = false;
+            }
+            else
+            {
+                // Create CTCSS detector if we have CTCSS codes to detect
+                if(!mConfiguredCTCSSCodes.isEmpty())
+                {
+                    mCTCSSDetector = new CTCSSDetector(mConfiguredCTCSSCodes, config.isCtcssFineResolution());
+                }
+
+                // Create DCS detector if we have DCS codes to detect
+                if(!mConfiguredDCSCodes.isEmpty())
+                {
+                    mDCSDetector = new DCSDecoder(mConfiguredDCSCodes);
+                }
+            }
+        }
+    }
+
     @Override
     public DecoderType getDecoderType()
     {
@@ -198,7 +285,7 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
     public void start() {}
 
     @Override
-    public void stop() {}
+    public void stop()  {}
 
     /**
      * Broadcasts the demodulated, resampled to 8 kHz audio samples to the registered listener.
@@ -257,11 +344,17 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
         float[] decimatedI = mIDecimationFilter.decimateReal(samples.i());
         float[] decimatedQ = mQDecimationFilter.decimateReal(samples.q());
 
-        float[] filteredI = mIBasebandFilter.filter(decimatedI);
-        float[] filteredQ = mQBasebandFilter.filter(decimatedQ);
+        float[] filteredI = mBasebandFilterSkipped ? decimatedI : mIBasebandFilter.filter(decimatedI);
+        float[] filteredQ = mBasebandFilterSkipped ? decimatedQ : mQBasebandFilter.filter(decimatedQ);
 
         float[] demodulated = mDemodulator.demodulate(filteredI, filteredQ);
-
+        /**
+         * The following call completes a series of tasks:
+         *  - determines noise squelch states
+         *  - resamples audio via the squelch listener
+         *  - processes resample audio for squelch decoders via the resampler listener
+         *  - broadcasts audio to downstream registered listeners, such as audioModule as determined by DecoderFactory
+         */
         mNoiseSquelch.process(demodulated);
 
         //Once we process the sample buffer, if the ending state is squelch closed, update the decoder state that we
@@ -334,11 +427,44 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
     }
 
     /**
+     * Channel filter that this decoder applies ahead of demodulation for the channel bandwidth (see
+     * ChannelFilterDesigner), for a source that can apply it instead.  At the filter's sample rate the decoder doesn't
+     * decimate.
+     * @param bandwidth of the channel in hertz
+     */
+    public static ChannelSpecification.ChannelFilter getChannelFilter(int bandwidth)
+    {
+        return new ChannelSpecification.ChannelFilter(bandwidth > 12500 ? 50000.0 : 25000.0, bandwidth * .4,
+            bandwidth * .5, sampleRate -> ChannelFilterDesigner.design(sampleRate, bandwidth),
+            sampleRate -> isUndecimated(sampleRate, bandwidth));
+    }
+
+    /**
+     * Indicates if setSampleRate() accepts the sample rate and doesn't decimate it, for the channel bandwidth.
+     */
+    private static boolean isUndecimated(double sampleRate, double channelBandwidth)
+    {
+        return sampleRate / 2 < channelBandwidth * 2 && sampleRate >= 2.0 * channelBandwidth;
+    }
+
+    /**
      * Updates the decoder to process complex sample buffers at the specified sample rate.
      * @param sampleRate of the incoming complex sample buffer stream.
      */
     private void setSampleRate(double sampleRate)
     {
+        setSampleRate(sampleRate, false);
+    }
+
+    /**
+     * Updates the decoder to process complex sample buffers at the specified sample rate.
+     * @param sampleRate of the incoming complex sample buffer stream.
+     * @param channelFiltered true if the source has already applied this decoder's channel filter
+     * (getChannelFilter()) at this sample rate, so that the channel filter is skipped when there's no decimation.
+     */
+    private void setSampleRate(double sampleRate, boolean channelFiltered)
+    {
+        mBasebandFilterSkipped = false;
         int decimationRate = 0;
         double decimatedSampleRate = sampleRate;
 
@@ -365,36 +491,102 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
             throw new IllegalStateException(getDecoderType().name() + " demodulator with channel bandwidth [" + mChannelBandwidth + "] requires a channel sample rate of [" + (2.0 * mChannelBandwidth + "] - sample rate of [" + decimatedSampleRate + "] is not supported"));
         }
 
-        mNoiseSquelch.setSampleRate(decimatedSampleRate);
+        float[] coefficients = ChannelFilterDesigner.design(decimatedSampleRate, mChannelBandwidth);
 
-        int passBandStop = (int) (mChannelBandwidth * .8);
-        int stopBandStart = (int) mChannelBandwidth;
-
-        float[] coefficients = null;
-
-        FIRFilterSpecification specification = FIRFilterSpecification.lowPassBuilder().sampleRate(decimatedSampleRate * 2).gridDensity(16).oddLength(true).passBandCutoff(passBandStop).passBandAmplitude(1.0).passBandRipple(0.01).stopBandStart(stopBandStart).stopBandAmplitude(0.0).stopBandRipple(0.005) //Approximately 90 dB attenuation
-                .build();
-
-        try
-        {
-            coefficients = FilterFactory.getTaps(specification);
-        }
-        catch(FilterDesignException fde)
-        {
-            mLog.error("Couldn't design demodulator remez filter for sample rate [" + sampleRate + "] pass frequency [" + passBandStop + "] and stop frequency [" + stopBandStart + "] - will proceed using sinc (low-pass) filter");
-        }
-
-        if(coefficients == null)
-        {
-            mLog.info("Unable to use remez filter designer for sample rate [" + decimatedSampleRate + "] pass band stop [" + passBandStop + "] and stop band start [" + stopBandStart + "] - will proceed using simple low pass filter design");
-            coefficients = FilterFactory.getLowPass(decimatedSampleRate, passBandStop, stopBandStart, 60, WindowType.HAMMING, true);
-        }
+        mNoiseSquelch.setSampleRate(decimatedSampleRate, coefficients);
 
         mIBasebandFilter = FilterFactory.getRealFilter(coefficients);
         mQBasebandFilter = FilterFactory.getRealFilter(coefficients);
 
+        //Skip the channel filter when the source has applied it (getChannelFilter()) and there's no decimation.  The
+        //noise squelch is normalized to the decoder's own channel filter, which a source's channel filter matches.
+        mBasebandFilterSkipped = channelFiltered && decimationRate == 0;
+
         mResampler = new RealResampler(decimatedSampleRate, DEMODULATED_AUDIO_SAMPLE_RATE, 4192, 512);
-        mResampler.setListener(NBFMDecoder.this::broadcast);
+
+        mResampler.setListener(NBFMDecoder.this::processResampledAudio);
+
+    }
+
+    /**
+     * Process the Resampled audio for squelch decoding.  This also where audio is muted if no tone code match.
+     * @param resampled audio buffer
+     */
+    private void processResampledAudio(float [] resampled)
+    {
+        if(!mNoiseSquelch.isSquelched())
+        {
+            if(mCTCSSDetector != null)
+            {
+                CTCSSMessage ctcssMessage = mCTCSSDetector.process(resampled);
+
+                //The detector returns null for a buffer shorter than its minimum block size
+                if(ctcssMessage != null)
+                {
+                    getMessageListener().receive(ctcssMessage);     // sending: one of the listeners is NBFMDecoderState
+                    if(ctcssMessage.getCallEvent() != null)
+                    {
+                        // handles START, CONTINUATION, END.
+                        broadcast(new DecoderStateEvent(this, ctcssMessage.getCallEvent(), State.CALL, 0));
+                    }
+                    mMute = ctcssMessage.getMutedStatus();
+                }
+            }
+            /*
+             * While the CTCSS decoder can determine a tone in a single buffer of resampled audio, the DCS decoder
+             * requires 2.6 buffers to determine a code. DCSMessage will be null for audio buffers where there is
+             * no state change.
+             */
+            if(mDCSDetector != null)
+            {
+                DCSMessage dcsMessage = mDCSDetector.process(resampled);
+                if (dcsMessage != null)
+                {
+                    getMessageListener().receive(dcsMessage);     // sending: one of the listeners is NBFMDecoderState
+                    if (dcsMessage.getCallEvent() != null)
+                    {
+                        // handles START, CONTINUATION, END.
+                        broadcast(new DecoderStateEvent(this, dcsMessage.getCallEvent(), State.CALL, 0));
+                    }
+                    mMute = dcsMessage.getMutedStatus();
+                }
+            }
+        }
+        else
+        {
+            // there can still be one buffer's worth of resampled audio after .isSquelched()
+            // which may result in two consecutive paths here. While the squelch decoders will mute here,
+            // the noise squelch will mute audio downstream in AudioModule (via broadcast(resampled) below).
+            if(mCTCSSDetector != null)
+            {
+                mCTCSSDetector.reset();
+                CTCSSMessage message = new CTCSSMessage(mConfiguredCTCSSCodes.getFirst(),
+                        "Noise squelch closed.",
+                        DecoderStateEvent.Event.END,
+                        SquelchCodeState.LOST);
+                getMessageListener().receive(message);     // sending: one of the listeners is NBFMDecoderState
+                notifyCallEnd();
+                mMute = true;
+            }
+            if(mDCSDetector != null)
+            {
+                mDCSDetector.inlineReset();
+                DCSMessage message = new DCSMessage(mDCSDetector.getmConfiguredCode(),
+                        "Noise squelch closed.",
+                        DecoderStateEvent.Event.END,
+                        SquelchCodeState.LOST);
+                getMessageListener().receive(message);       // sending: one of the listeners is NBFMDecoderState
+                notifyCallEnd();
+                mMute = true;
+            }
+        }
+
+        if(mSquelchDecoderEnabled && mMute)
+        {
+            return;     // drop audio buffer here for muting
+        }
+
+        broadcast(resampled);
     }
 
     /**
@@ -407,7 +599,7 @@ public class NBFMDecoder extends SquelchControlDecoder implements ISourceEventLi
         {
             if(sourceEvent.getEvent() == SourceEvent.Event.NOTIFICATION_SAMPLE_RATE_CHANGE)
             {
-                setSampleRate(sourceEvent.getValue().doubleValue());
+                setSampleRate(sourceEvent.getValue().doubleValue(), sourceEvent.isChannelFiltered());
             }
         }
     }

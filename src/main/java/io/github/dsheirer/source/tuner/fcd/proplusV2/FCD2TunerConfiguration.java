@@ -27,6 +27,8 @@ public class FCD2TunerConfiguration extends TunerConfiguration
 {
     private boolean mGainLNA = true;
     private boolean mGainMixer = true;
+    private boolean mBiasT = false;
+    private Integer mGainIF;
 
     /**
      * Default constructor for JAXB
@@ -68,5 +70,37 @@ public class FCD2TunerConfiguration extends TunerConfiguration
     public void setGainMixer(boolean gain)
     {
         mGainMixer = gain;
+    }
+
+    /**
+     * IF gain in dB, 0 to 59, or null when not set, which leaves the device's IF gain as it is.  Configurations saved
+     * before the IF gain was added don't have one.
+     */
+    @JacksonXmlProperty(isAttribute = true, localName = "if_gain")
+    public Integer getGainIF()
+    {
+        return mGainIF;
+    }
+
+    public void setGainIF(Integer gain)
+    {
+        mGainIF = gain;
+    }
+
+    @JsonIgnore
+    public boolean hasGainIF()
+    {
+        return mGainIF != null;
+    }
+
+    @JacksonXmlProperty(isAttribute = true, localName = "bias_t")
+    public boolean isBiasT()
+    {
+        return mBiasT;
+    }
+
+    public void setBiasT(boolean enabled)
+    {
+        mBiasT = enabled;
     }
 }

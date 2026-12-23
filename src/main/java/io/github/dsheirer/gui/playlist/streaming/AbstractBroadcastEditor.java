@@ -22,8 +22,12 @@ package io.github.dsheirer.gui.playlist.streaming;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
 import io.github.dsheirer.audio.broadcast.BroadcastEvent;
 import io.github.dsheirer.audio.broadcast.BroadcastServerType;
+import io.github.dsheirer.gui.control.AccessibleToggleSwitch;
+import io.github.dsheirer.gui.control.IntegerTextField;
 import io.github.dsheirer.gui.playlist.Editor;
+import io.github.dsheirer.gui.playlist.ExternalChangeGuard;
 import io.github.dsheirer.playlist.PlaylistManager;
+import io.github.dsheirer.web.playlist.BroadcastService;
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
@@ -46,6 +50,8 @@ import org.controlsfx.control.ToggleSwitch;
 public abstract class AbstractBroadcastEditor<T extends BroadcastConfiguration> extends Editor<T>
 {
     private PlaylistManager mPlaylistManager;
+    private final ExternalChangeGuard<T> mExternalChangeGuard =
+        new ExternalChangeGuard<>(this, BroadcastService::version, "stream");
     private Button mSaveButton;
     private Button mResetButton;
     private TextField mFormatField;
@@ -60,12 +66,44 @@ public abstract class AbstractBroadcastEditor<T extends BroadcastConfiguration> 
     public AbstractBroadcastEditor(PlaylistManager playlistManager)
     {
         mPlaylistManager = playlistManager;
+
+        //Notices changes made elsewhere, for example through the web API, to the configuration being edited
+        mPlaylistManager.getBroadcastModel().addListener(event -> {
+            if(event.getEvent() == BroadcastEvent.Event.CONFIGURATION_CHANGE)
+            {
+                //The guard ignores a configuration that isn't the one in this editor
+                @SuppressWarnings("unchecked")
+                T configuration = (T)event.getBroadcastConfiguration();
+                mExternalChangeGuard.changed(configuration);
+            }
+        });
+
         getFormatField().setText(getBroadcastServerType().toString());
 
         VBox buttonBox = new VBox();
         buttonBox.setPadding(new Insets(10,10,10,10));
         buttonBox.setSpacing(10);
         buttonBox.getChildren().addAll(getSaveButton(), getResetButton());
+
+        /**
+         * Allow column 1 (Primary input fields) to expand with editor width
+         */
+        for(Node node : getEditorPane().getChildren())
+        {
+            Integer column = GridPane.getColumnIndex(node);
+
+            if(column != null && column == 1)
+            {
+                if(node instanceof IntegerTextField)
+                {
+                    GridPane.setFillWidth(node, false);
+                }
+                else if(node instanceof TextField)
+                {
+                    GridPane.setHgrow(node, Priority.ALWAYS);
+                }
+            }
+        }
 
         HBox editorBox = new HBox();
         HBox.setHgrow(getEditorPane(), Priority.ALWAYS);
@@ -100,9 +138,16 @@ public abstract class AbstractBroadcastEditor<T extends BroadcastConfiguration> 
             getNameTextField().setText(null);
             getEnabledSwitch().selectedProperty().set(false);
         }
+
+        mExternalChangeGuard.loaded(item);
     }
 
     public void save()
+    {
+        mExternalChangeGuard.save(this::saveChanges);
+    }
+
+    private void saveChanges()
     {
         BroadcastConfiguration configuration = getItem();
 
@@ -142,7 +187,7 @@ public abstract class AbstractBroadcastEditor<T extends BroadcastConfiguration> 
                 }
             }
 
-            //TODO: remove this after we get rid of Swing tables so that we don't have to announce these changes.
+            //Restarts the stream's broadcaster with the updated configuration and notifies the model's listeners
             mPlaylistManager.getBroadcastModel().process(new BroadcastEvent(configuration,
                 BroadcastEvent.Event.CONFIGURATION_CHANGE));
         }
@@ -205,7 +250,7 @@ public abstract class AbstractBroadcastEditor<T extends BroadcastConfiguration> 
     {
         if(mEnabledSwitch == null)
         {
-            mEnabledSwitch = new ToggleSwitch();
+            mEnabledSwitch = new AccessibleToggleSwitch();
             mEnabledSwitch.setDisable(true);
             mEnabledSwitch.selectedProperty()
                 .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));

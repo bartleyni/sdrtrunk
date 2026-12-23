@@ -23,7 +23,10 @@ import io.github.dsheirer.controller.channel.map.ChannelMap;
 import io.github.dsheirer.controller.channel.map.ChannelMapModel;
 import io.github.dsheirer.controller.channel.map.ChannelRange;
 import io.github.dsheirer.gui.control.IntegerTextField;
+import io.github.dsheirer.controller.channel.map.ChannelMapEvent;
 import io.github.dsheirer.gui.playlist.Editor;
+import io.github.dsheirer.gui.playlist.ExternalChangeGuard;
+import io.github.dsheirer.web.playlist.ChannelMapService;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
@@ -276,6 +279,7 @@ public class ChannelMapEditor extends SplitPane
         if(mChannelMapListView == null)
         {
             mChannelMapListView = new ListView<>();
+            mChannelMapListView.setAccessibleText("Channel maps");
             mChannelMapListView.setItems(mChannelMapModel.getChannelMaps());
             mChannelMapListView.getSelectionModel().selectedItemProperty()
                 .addListener((observable, oldValue, newValue) -> {
@@ -390,6 +394,7 @@ public class ChannelMapEditor extends SplitPane
             mChannelRangePane.setHgap(5);
 
             Label firstLabel = new Label("First Channel");
+            firstLabel.setLabelFor(getFirstField());
             GridPane.setHalignment(firstLabel, HPos.RIGHT);
             GridPane.setConstraints(firstLabel, 0, 0);
             mChannelRangePane.getChildren().add(firstLabel);
@@ -399,6 +404,7 @@ public class ChannelMapEditor extends SplitPane
             mChannelRangePane.getChildren().add(getFirstField());
 
             Label lastLabel = new Label("Last Channel");
+            lastLabel.setLabelFor(getLastField());
             GridPane.setHalignment(lastLabel, HPos.RIGHT);
             GridPane.setConstraints(lastLabel, 0, 1);
             mChannelRangePane.getChildren().add(lastLabel);
@@ -408,6 +414,7 @@ public class ChannelMapEditor extends SplitPane
             mChannelRangePane.getChildren().add(getLastField());
 
             Label baseLabel = new Label("Base Frequency (Hz)");
+            baseLabel.setLabelFor(getBaseFrequencyField());
             GridPane.setHalignment(baseLabel, HPos.RIGHT);
             GridPane.setConstraints(baseLabel, 0, 2);
             mChannelRangePane.getChildren().add(baseLabel);
@@ -417,6 +424,7 @@ public class ChannelMapEditor extends SplitPane
             mChannelRangePane.getChildren().add(getBaseFrequencyField());
 
             Label stepSizeLabel = new Label("Step Size (Hz)");
+            stepSizeLabel.setLabelFor(getStepSizeField());
             GridPane.setHalignment(stepSizeLabel, HPos.RIGHT);
             GridPane.setConstraints(stepSizeLabel, 0, 3);
             mChannelRangePane.getChildren().add(stepSizeLabel);
@@ -437,15 +445,27 @@ public class ChannelMapEditor extends SplitPane
         private Button mDeleteRangeButton;
         private TableView<ChannelRange> mChannelRangeTableView;
         private TextField mNameField;
+        private final ExternalChangeGuard<ChannelMap> mExternalChangeGuard =
+            new ExternalChangeGuard<>(this, ChannelMapService::version, "channel map");
 
         public MapEditor()
         {
+            //Notices changes made elsewhere, for example through the web API, to the channel map being edited
+            mChannelMapModel.addListener(event -> {
+                if(event.getEvent() == ChannelMapEvent.Event.CHANGE)
+                {
+                    mExternalChangeGuard.changed(event.getChannelMap());
+                }
+            });
+
             HBox nameBox = new HBox();
             nameBox.setPadding(new Insets(10, 0, 10, 10));
             nameBox.setSpacing(10);
             nameBox.setAlignment(Pos.CENTER);
             HBox.setHgrow(getNameField(), Priority.ALWAYS);
-            nameBox.getChildren().addAll(new Label("Name"), getNameField());
+            Label nameLabel = new Label("Name");
+            nameLabel.setLabelFor(getNameField());
+            nameBox.getChildren().addAll(nameLabel, getNameField());
 
             VBox contentsBox = new VBox();
             VBox.setVgrow(nameBox, Priority.NEVER);
@@ -478,6 +498,11 @@ public class ChannelMapEditor extends SplitPane
 
         @Override
         public void save()
+        {
+            mExternalChangeGuard.save(this::saveChanges);
+        }
+
+        private void saveChanges()
         {
             ChannelRange selectedChannelRange = getChannelRangeTableView().getSelectionModel().getSelectedItem();
 
@@ -578,6 +603,7 @@ public class ChannelMapEditor extends SplitPane
             updateChannelRangeButtons();
 
             modifiedProperty().set(false);
+            mExternalChangeGuard.loaded(item);
         }
 
         private TextField getNameField()
@@ -599,6 +625,7 @@ public class ChannelMapEditor extends SplitPane
             if(mChannelRangeTableView == null)
             {
                 mChannelRangeTableView = new TableView<>();
+                mChannelRangeTableView.setAccessibleText("Channel ranges");
 
                 TableColumn<ChannelRange,Integer> firstColumn = new TableColumn("First");
                 firstColumn.setCellValueFactory(new PropertyValueFactory<ChannelRange,Integer>("firstChannel"));
@@ -790,6 +817,8 @@ public class ChannelMapEditor extends SplitPane
                     item == null || empty);
 
             this.setStyle(invalidRange ? BACKGROUND_COLOR_RED : BACKGROND_COLOR_NONE);
+            //Invalid ranges are only shown in red, so also report them to screen readers
+            setAccessibleText(invalidRange && item != null && !empty ? item + ", invalid or overlapping range" : null);
         }
 
         @Override

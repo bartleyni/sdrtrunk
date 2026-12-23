@@ -22,6 +22,7 @@ package io.github.dsheirer.module.decode.p25.phase1.message.tsbk;
 import io.github.dsheirer.bits.CorrectedBinaryMessage;
 import io.github.dsheirer.edac.CRCP25;
 import io.github.dsheirer.edac.trellis.ViterbiDecoder_1_2_P25;
+import io.github.dsheirer.log.LoggingSuppressor;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1DataUnitID;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1Interleave;
 import io.github.dsheirer.module.decode.p25.phase1.message.tsbk.harris.isp.UnknownHarrisISPMessage;
@@ -134,6 +135,7 @@ import org.slf4j.LoggerFactory;
 public class TSBKMessageFactory
 {
     private final static Logger mLog = LoggerFactory.getLogger(TSBKMessageFactory.class);
+    private static final LoggingSuppressor LOGGING_SUPPRESSOR = new LoggingSuppressor(mLog);
     private static final ViterbiDecoder_1_2_P25 VITERBI_HALF_RATE_DECODER = new ViterbiDecoder_1_2_P25();
     public static final int CRC_FAIL = -1;
 
@@ -145,11 +147,53 @@ public class TSBKMessageFactory
      */
     public static CorrectedBinaryMessage deinterleaveViterbiAndCrc(CorrectedBinaryMessage raw)
     {
-        //Get deinterleaved header chunk
-        CorrectedBinaryMessage deinterleaved = P25P1Interleave.deinterleaveChunk(P25P1Interleave.DATA_DEINTERLEAVE, raw);
+        return deinterleaveViterbiAndCrc(raw, null);
+    }
 
-        //Decode 1/2 rate trellis encoded PDU header
-        CorrectedBinaryMessage message = VITERBI_HALF_RATE_DECODER.decode(deinterleaved);
+    /**
+     * Performs deinterleave, Viterbi decoding, and applies the CRC-CCITT error detection/correction.  Uses soft
+     * decision Viterbi decoding when the soft symbols are provided, otherwise hard decision decoding.
+     * @param raw interleaved message
+     * @param softSymbols for the 98 interleaved dibits of the raw message, or null.
+     * @return null or the decoded message with CRC results set in the message where 0 or 1 bit errors is valid and
+     * 2 bit errors is invalid.
+     */
+    public static CorrectedBinaryMessage deinterleaveViterbiAndCrc(CorrectedBinaryMessage raw, float[] softSymbols)
+    {
+        return deinterleaveViterbiAndCrc(raw, softSymbols, null, false);
+    }
+
+    /**
+     * Performs deinterleave, Viterbi decoding, and applies the CRC-CCITT error detection/correction.  Uses soft
+     * decision Viterbi decoding when the soft symbols are provided, otherwise hard decision decoding.
+     * @param raw interleaved message
+     * @param softSymbols for the 98 interleaved dibits of the raw message, or null.
+     * @param reliabilities for the 98 interleaved soft symbols to weight the soft decision decoding, or null.
+     * @param phaseWrapped true when the soft symbols are phase wrapped to +/- PI (ie P25 LSM).
+     * @return null or the decoded message with CRC results set in the message where 0 or 1 bit errors is valid and
+     * 2 bit errors is invalid.
+     */
+    public static CorrectedBinaryMessage deinterleaveViterbiAndCrc(CorrectedBinaryMessage raw, float[] softSymbols,
+                                                                   float[] reliabilities, boolean phaseWrapped)
+    {
+        CorrectedBinaryMessage message;
+
+        if(softSymbols != null && softSymbols.length == P25P1Interleave.DATA_DEINTERLEAVE.length / 2)
+        {
+            //Soft decision decode 1/2 rate trellis encoded block from the deinterleaved soft symbols
+            float[] deinterleavedReliabilities = reliabilities != null && reliabilities.length == softSymbols.length ?
+                    P25P1Interleave.deinterleaveDataSoftSymbols(reliabilities) : null;
+            message = VITERBI_HALF_RATE_DECODER.decodeSoft(P25P1Interleave.deinterleaveDataSoftSymbols(softSymbols),
+                    deinterleavedReliabilities, phaseWrapped);
+        }
+        else
+        {
+            //Get deinterleaved header chunk
+            CorrectedBinaryMessage deinterleaved = P25P1Interleave.deinterleaveChunk(P25P1Interleave.DATA_DEINTERLEAVE, raw);
+
+            //Decode 1/2 rate trellis encoded PDU header
+            message = VITERBI_HALF_RATE_DECODER.decode(deinterleaved);
+        }
 
         if(message == null)
         {
@@ -171,7 +215,32 @@ public class TSBKMessageFactory
     public static TSBKMessage create(Direction direction, P25P1DataUnitID dataUnitID,
                                      CorrectedBinaryMessage correctedBinaryMessage, int nac, long timestamp)
     {
-        CorrectedBinaryMessage message = deinterleaveViterbiAndCrc(correctedBinaryMessage);
+        return create(direction, dataUnitID, correctedBinaryMessage, null, nac, timestamp);
+    }
+
+    /**
+     * Creates a TSBK message, using soft decision Viterbi decoding when soft symbols are provided.
+     * @param softSymbols for the 98 interleaved dibits of the message, or null for hard decision decoding.
+     */
+    public static TSBKMessage create(Direction direction, P25P1DataUnitID dataUnitID,
+                                     CorrectedBinaryMessage correctedBinaryMessage, float[] softSymbols, int nac,
+                                     long timestamp)
+    {
+        return create(direction, dataUnitID, correctedBinaryMessage, softSymbols, null, false, nac, timestamp);
+    }
+
+    /**
+     * Creates a TSBK message, using soft decision Viterbi decoding when soft symbols are provided.
+     * @param softSymbols for the 98 interleaved dibits of the message, or null for hard decision decoding.
+     * @param reliabilities for the 98 interleaved soft symbols to weight the soft decision decoding, or null.
+     * @param phaseWrapped true when the soft symbols are phase wrapped to +/- PI (ie P25 LSM).
+     */
+    public static TSBKMessage create(Direction direction, P25P1DataUnitID dataUnitID,
+                                     CorrectedBinaryMessage correctedBinaryMessage, float[] softSymbols,
+                                     float[] reliabilities, boolean phaseWrapped, int nac, long timestamp)
+    {
+        CorrectedBinaryMessage message = deinterleaveViterbiAndCrc(correctedBinaryMessage, softSymbols, reliabilities,
+                phaseWrapped);
 
         if(message == null)
         {
@@ -179,6 +248,25 @@ public class TSBKMessageFactory
         }
 
         int errors = message.getCorrectedBitCount();
+
+        //A protected TSBK can't be read, so it isn't parsed or acted on
+        if(TSBKMessage.isProtected(message))
+        {
+            TSBKMessage tsbk = new ProtectedTSBKMessage(direction, dataUnitID, message, nac, timestamp);
+
+            if(errors < 0)
+            {
+                tsbk.setValid(false);
+            }
+            else
+            {
+                LOGGING_SUPPRESSOR.info("protected", 1, "Protected mode TSBKs received - they aren't " +
+                        "decoded.  First one: " + tsbk);
+            }
+
+            return tsbk;
+        }
+
         Vendor vendor = TSBKMessage.getVendor(message);
         Opcode opcode = TSBKMessage.getOpcode(message, direction, vendor);
 

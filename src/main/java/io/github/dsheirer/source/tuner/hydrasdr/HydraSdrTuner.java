@@ -18,11 +18,10 @@
  */
 package io.github.dsheirer.source.tuner.hydrasdr;
 
-import io.github.dsheirer.preference.source.ChannelizerType;
+import io.github.dsheirer.settings.source.ChannelizerType;
 import io.github.dsheirer.source.tuner.ITunerErrorListener;
 import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.TunerClass;
-import io.github.dsheirer.source.tuner.hydrasdr.HydraSdrTunerController.BoardID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,7 +70,7 @@ public class HydraSdrTuner extends Tuner
             mLog.error("error getting serial number", e);
         }
 
-        return BoardID.HYDRASDR_RFONE.getLabel();
+        return "HydraSDR RFOne";
     }
 
     @Override

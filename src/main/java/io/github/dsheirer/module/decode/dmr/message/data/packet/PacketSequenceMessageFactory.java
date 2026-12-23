@@ -81,12 +81,24 @@ public class PacketSequenceMessageFactory
                                 packetSequence.getTimeslot(), packetSequence.getPacketSequenceHeader().getTimestamp());
                     };
 
-                    //Unconfirmed packets carry a trailing CRC-32 - flag packets with missing blocks or a failed CRC so
-                    //that corrupted content (e.g. text messages, positions) isn't presented as valid.
-                    if(message instanceof DMRPacketMessage packetMessage && !primaryHeader.isConfirmedData() &&
-                            !packetSequence.hasProprietaryDataHeader())
+                    if(message instanceof DMRPacketMessage packetMessage)
                     {
-                        packetMessage.setValid(packetSequence.isComplete() && isUnconfirmedPacketCrcValid(packet));
+                        //A confirmed packet with a data block that fails its CRC-9 is corrupt.  A header that fails
+                        //its own CRC doesn't establish that the blocks carry a CRC-9, so they aren't checked.
+                        if(packetSequence.isConfirmedData())
+                        {
+                            if(!checkConfirmedCRC(packetSequence.getDataBlocks()))
+                            {
+                                packetMessage.setValid(false);
+                            }
+                        }
+                        else if(!primaryHeader.isConfirmedData() && !packetSequence.hasProprietaryDataHeader())
+                        {
+                            //Unconfirmed packets carry a trailing CRC-32 - flag packets with missing blocks or a
+                            //failed CRC so that corrupted content (e.g. text messages, positions) isn't presented as
+                            //valid.
+                            packetMessage.setValid(packetSequence.isComplete() && isUnconfirmedPacketCrcValid(packet));
+                        }
                     }
 
                     return message;
@@ -145,6 +157,23 @@ public class PacketSequenceMessageFactory
         }
 
         return crc == received;
+    }
+
+    /**
+     * Checks the CRC-9 of each confirmed data block and marks the blocks that fail as invalid.
+     * @param dataBlocks of a confirmed packet
+     * @return true if every data block passes its CRC-9
+     */
+    public static boolean checkConfirmedCRC(List<DataBlock> dataBlocks)
+    {
+        boolean passed = true;
+
+        for(DataBlock dataBlock: dataBlocks)
+        {
+            passed &= dataBlock.checkConfirmedCRC();
+        }
+
+        return passed;
     }
 
     /**

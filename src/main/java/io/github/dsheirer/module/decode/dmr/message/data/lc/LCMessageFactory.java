@@ -39,12 +39,11 @@ import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraGr
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraTerminator;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraUnitToUnitVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.hytera.HyteraXptChannelGrant;
-import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityMaxTalkerAlias;
-import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityMaxTalkerAliasContinuation;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityMaxVoiceChannelUser;
-import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityPlusEncryptedVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.MotorolaRasGroupVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.CapacityPlusWideAreaVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.MotorolaGroupVoiceChannelUser;
+import io.github.dsheirer.module.decode.dmr.message.data.lc.full.motorola.MotorolaUnitToUnitVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.shorty.ActivityUpdateMessage;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.shorty.CapacityPlusRestChannel;
 import io.github.dsheirer.module.decode.dmr.message.data.lc.shorty.ConnectPlusControlChannel;
@@ -131,7 +130,7 @@ public class LCMessageFactory
             residual = RS_12_9_DMR.correct(message, 0);
         }
 
-        boolean valid = (residual != 0);
+        boolean valid = (residual == 0);
 
         if(!valid)
         {
@@ -140,10 +139,18 @@ public class LCMessageFactory
                 //Check if the residual CRC check value is commonly seen for this opcode (ie RAS).
                 valid = mMaskManager.isValidRS12_9(opcode.getValue(), residual, timestamp);
             }
-            else
+            //The 5-bit checksum has only 32 residuals, so the residual of a corrupted embedded link control is likely to
+            //repeat, and would then teach the mask manager a random residual that passes later corrupted words.  Only
+            //learn from embedded link control that BPTC decoded with no corrections.
+            else if(message.getCorrectedBitCount() == 0)
             {
                 //Check if the residual CRC check value is commonly seen for this opcode (ie RAS).
                 valid = mMaskManager.isValidCRC5(opcode.getValue(), residual, timestamp);
+            }
+            else
+            {
+                //BPTC made corrections: accept a residual already learned for this opcode, without learning from it.
+                valid = mMaskManager.isLearnedCRC5(opcode.getValue(), residual, timestamp);
             }
         }
 
@@ -167,17 +174,15 @@ public class LCMessageFactory
             case FULL_MOTOROLA_GROUP_VOICE_CHANNEL_USER:
                 flc = new MotorolaGroupVoiceChannelUser(message, timestamp, timeslot);
                 break;
+            case FULL_MOTOROLA_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
+            case FULL_MOTOROLA_RAS_UNIT_TO_UNIT_VOICE_CHANNEL_USER:
+                flc = new MotorolaUnitToUnitVoiceChannelUser(message, timestamp, timeslot);
+                break;
             case FULL_CAPACITY_MAX_GROUP_VOICE_CHANNEL_USER:
                 flc = new CapacityMaxVoiceChannelUser(message, timestamp, timeslot);
                 break;
-            case FULL_CAPACITY_MAX_TALKER_ALIAS:
-                flc = new CapacityMaxTalkerAlias(message, timestamp, timeslot);
-                break;
-            case FULL_CAPACITY_MAX_TALKER_ALIAS_CONTINUATION:
-                flc = new CapacityMaxTalkerAliasContinuation(message, timestamp, timeslot);
-                break;
-            case FULL_CAPACITY_PLUS_ENCRYPTED_VOICE_CHANNEL_USER:
-                flc = new CapacityPlusEncryptedVoiceChannelUser(message, timestamp, timeslot);
+            case FULL_MOTOROLA_RAS_GROUP_VOICE_CHANNEL_USER:
+                flc = new MotorolaRasGroupVoiceChannelUser(message, timestamp, timeslot);
                 break;
             case FULL_CAPACITY_PLUS_WIDE_AREA_VOICE_CHANNEL_USER:
                 flc = new CapacityPlusWideAreaVoiceChannelUser(message, timestamp, timeslot);
@@ -197,18 +202,22 @@ public class LCMessageFactory
                 break;
             case FULL_STANDARD_TALKER_ALIAS_HEADER:
             case FULL_HYTERA_TALKER_ALIAS_HEADER:
+            case FULL_CAPACITY_MAX_TALKER_ALIAS_HEADER:
                 flc = new TalkerAliasHeader(message, timestamp, timeslot);
                 break;
             case FULL_STANDARD_TALKER_ALIAS_BLOCK_1:
             case FULL_HYTERA_TALKER_ALIAS_BLOCK_1:
+            case FULL_CAPACITY_MAX_TALKER_ALIAS_BLOCK_1:
                 flc = new TalkerAliasBlock1(message, timestamp, timeslot);
                 break;
             case FULL_STANDARD_TALKER_ALIAS_BLOCK_2:
             case FULL_HYTERA_TALKER_ALIAS_BLOCK_2:
+            case FULL_CAPACITY_MAX_TALKER_ALIAS_BLOCK_2:
                 flc = new TalkerAliasBlock2(message, timestamp, timeslot);
                 break;
             case FULL_STANDARD_TALKER_ALIAS_BLOCK_3:
             case FULL_HYTERA_TALKER_ALIAS_BLOCK_3:
+            case FULL_CAPACITY_MAX_TALKER_ALIAS_BLOCK_3:
                 flc = new TalkerAliasBlock3(message, timestamp, timeslot);
                 break;
             case FULL_HYTERA_XPT_CHANNEL_GRANT:

@@ -37,8 +37,8 @@ import io.github.dsheirer.module.decode.event.DecodeEvent;
 import io.github.dsheirer.module.decode.event.DecodeEventType;
 import io.github.dsheirer.module.decode.event.IDecodeEvent;
 import io.github.dsheirer.module.decode.event.PlottableDecodeEvent;
-import io.github.dsheirer.preference.PreferenceType;
-import io.github.dsheirer.preference.mqtt.MqttPreference;
+import io.github.dsheirer.settings.SettingsType;
+import io.github.dsheirer.settings.mqtt.MqttSettings;
 import io.github.dsheirer.protocol.Protocol;
 import io.github.dsheirer.sample.Listener;
 import java.nio.charset.StandardCharsets;
@@ -55,7 +55,7 @@ import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
-import org.jdesktop.swingx.mapviewer.GeoPosition;
+import io.github.dsheirer.map.GeoPosition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -77,7 +77,7 @@ public class GpsMqttPublisher implements Listener<IDecodeEvent>
     private static final int CONNECTION_TIMEOUT_SECONDS = 10;
     private static final int QOS = 1;
 
-    private final MqttPreference mPreference;
+    private final MqttSettings mMqttSettings;
     private final AliasModel mAliasModel;
     private static final Gson GSON = new Gson();
     private static final int TEST_SOURCE_ID = 2345678;
@@ -93,7 +93,7 @@ public class GpsMqttPublisher implements Listener<IDecodeEvent>
     private long mLastConnectAttempt;
 
     /**
-     * Snapshot of the MQTT preference settings
+     * Snapshot of the MQTT settings
      */
     private record Settings(boolean enabled, String server, String clientId, String userName, String password,
                             String topic, Set<Integer> destinationIds, boolean alarmEnabled, String alarmTopic,
@@ -106,21 +106,21 @@ public class GpsMqttPublisher implements Listener<IDecodeEvent>
 
     /**
      * Constructs an instance without alias resolution
-     * @param preference for MQTT settings
+     * @param mqttSettings for MQTT settings
      */
-    public GpsMqttPublisher(MqttPreference preference)
+    public GpsMqttPublisher(MqttSettings mqttSettings)
     {
-        this(preference, null);
+        this(mqttSettings, null);
     }
 
     /**
      * Constructs an instance
-     * @param preference for MQTT settings
+     * @param mqttSettings for MQTT settings
      * @param aliasModel to resolve radio and talkgroup aliases for the published messages (may be null)
      */
-    public GpsMqttPublisher(MqttPreference preference, AliasModel aliasModel)
+    public GpsMqttPublisher(MqttSettings mqttSettings, AliasModel aliasModel)
     {
-        mPreference = preference;
+        mMqttSettings = mqttSettings;
         mAliasModel = aliasModel;
         mSettings = loadSettings();
         mExecutor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
@@ -134,19 +134,19 @@ public class GpsMqttPublisher implements Listener<IDecodeEvent>
 
     private Settings loadSettings()
     {
-        return new Settings(mPreference.isEnabled(), mPreference.getServer(), mPreference.getClientId(),
-                mPreference.getUserName(), mPreference.getPassword(), mPreference.getTopic(),
-                mPreference.getDestinationIdFilter(), mPreference.isAlarmEnabled(), mPreference.getAlarmTopic(),
-                mPreference.isTextEnabled(), mPreference.getTextTopic());
+        return new Settings(mMqttSettings.isEnabled(), mMqttSettings.getServer(), mMqttSettings.getClientId(),
+                mMqttSettings.getUserName(), mMqttSettings.getPassword(), mMqttSettings.getTopic(),
+                mMqttSettings.getDestinationIdFilter(), mMqttSettings.isAlarmEnabled(), mMqttSettings.getAlarmTopic(),
+                mMqttSettings.isTextEnabled(), mMqttSettings.getTextTopic());
     }
 
     /**
-     * Reloads the settings and drops the current broker connection whenever the MQTT preferences are updated.
+     * Reloads the settings and drops the current broker connection whenever the MQTT settings are updated.
      */
     @Subscribe
-    public void preferenceUpdated(PreferenceType preferenceType)
+    public void settingsUpdated(SettingsType settingsType)
     {
-        if(preferenceType == PreferenceType.MQTT)
+        if(settingsType == SettingsType.MQTT)
         {
             mSettings = loadSettings();
             mExecutor.execute(this::disconnect);

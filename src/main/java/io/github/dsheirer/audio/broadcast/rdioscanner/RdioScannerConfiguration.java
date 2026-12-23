@@ -19,12 +19,15 @@
 
 package io.github.dsheirer.audio.broadcast.rdioscanner;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.audio.broadcast.BroadcastConfiguration;
 import io.github.dsheirer.audio.broadcast.BroadcastFormat;
 import io.github.dsheirer.audio.broadcast.BroadcastServerType;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
@@ -39,6 +42,7 @@ public class RdioScannerConfiguration extends BroadcastConfiguration
 {
     private IntegerProperty mSystemID = new SimpleIntegerProperty();
     private StringProperty mApiKey = new SimpleStringProperty();
+    private BooleanProperty mIncludeTelephoneInterconnect = new SimpleBooleanProperty(false);
 
     /**
      * Constructor for faster jackson
@@ -125,11 +129,41 @@ public class RdioScannerConfiguration extends BroadcastConfiguration
         return BroadcastServerType.RDIOSCANNER_CALL;
     }
 
+    /**
+     * Product name written to connection and upload logs.
+     */
+    @JsonIgnore
+    public String getServiceName()
+    {
+        return "Rdio Scanner";
+    }
+
+    /**
+     * Upload telephone interconnect calls.  Off by default: these calls have no talkgroup to upload them under (their
+     * TO is the telephone side of the call, "TEL:").
+     */
+    @JacksonXmlProperty(isAttribute = true, localName = "include_telephone_interconnect")
+    public boolean isIncludeTelephoneInterconnect()
+    {
+        return mIncludeTelephoneInterconnect.get();
+    }
+
+    public void setIncludeTelephoneInterconnect(boolean include)
+    {
+        mIncludeTelephoneInterconnect.set(include);
+    }
+
+    public BooleanProperty includeTelephoneInterconnectProperty()
+    {
+        return mIncludeTelephoneInterconnect;
+    }
+
     @Override
     public BroadcastConfiguration copyOf()
     {
         RdioScannerConfiguration copy = new RdioScannerConfiguration();
         copy.setSystemID(getSystemID());
+        copy.setIncludeTelephoneInterconnect(isIncludeTelephoneInterconnect());
         return copy;
     }
 }

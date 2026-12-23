@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2025 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,9 +19,11 @@
 package io.github.dsheirer.module.decode.dmr;
 
 import io.github.dsheirer.edac.CRCDMR;
+import io.github.dsheirer.identifier.ITimeslotDependentIdentifier;
 import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.SyncLossMessage;
+import io.github.dsheirer.module.decode.dmr.channel.DMRChannel;
 import io.github.dsheirer.module.decode.dmr.channel.ITimeslotFrequencyReceiver;
 import io.github.dsheirer.module.decode.dmr.channel.TimeslotFrequency;
 import io.github.dsheirer.module.decode.dmr.identifier.DMRTalkgroup;
@@ -34,9 +36,15 @@ import io.github.dsheirer.module.decode.dmr.message.data.block.DataBlock;
 import io.github.dsheirer.module.decode.dmr.message.data.block.DataBlock1_2Rate;
 import io.github.dsheirer.module.decode.dmr.message.type.DataType;
 import io.github.dsheirer.module.decode.dmr.message.data.csbk.CSBKMessage;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.motorola.CapacityMaxAdvantageModeVoiceChannelUpdate;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.motorola.CapacityMaxOpenModeVoiceChannelUpdate;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.motorola.ConnectPlusDataChannelGrant;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.motorola.ConnectPlusVoiceChannelUser;
 import io.github.dsheirer.module.decode.dmr.message.data.csbk.standard.Aloha;
 import io.github.dsheirer.module.decode.dmr.message.data.csbk.standard.Preamble;
 import io.github.dsheirer.module.decode.dmr.message.data.csbk.standard.announcement.Announcement;
+import io.github.dsheirer.module.decode.dmr.message.data.csbk.standard.grant.ChannelGrant;
+import io.github.dsheirer.module.decode.dmr.message.data.header.DataHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.header.MBCHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.header.PacketSequenceHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.header.ProprietaryDataHeader;
@@ -147,6 +155,12 @@ public class DMRMessageProcessor implements Listener<IMessage>
             csbk.setValid(mCrcMaskManager.isValidCSBK(opcode, residual, csbk.getTimestamp()));
         }
 
+        //Confirmed packet data blocks carry a CRC-9, checked once the packet sequence header identifies confirmed data
+        if(message instanceof DataBlock dataBlock)
+        {
+            mPacketSequenceAssembler.checkCRC(dataBlock);
+        }
+
         if(message instanceof FullLCMessage flc)
         {
             if(flc.getTimeslot() == 1)
@@ -193,26 +207,30 @@ public class DMRMessageProcessor implements Listener<IMessage>
         //Now that the message has been (potentially) enriched, dispatch it to the modules
         dispatch(message);
 
-        //Extract the Full Link Control message fragment from the Voice with embedded signalling message
+        //Extract the Full Link Control message fragment from the Voice with embedded signalling message.  The LCSS is
+        //used even when the EMB is flagged invalid: the soft decision best estimate is usually correct and the
+        //assembled message is validated by its own BPTC and checksum, while discarding these fragments loses valid
+        //FLC messages on weak signals.
         if(message instanceof VoiceEMBMessage voice)
         {
             if(message.getTimeslot() == 1)
             {
                 FullLCMessage flco = mFLCAssemblerTimeslot1.process(voice.getEMB().getLCSS(),
-                    voice.getFLCFragment(), message.getTimestamp());
+                    voice.getFLCFragment(), voice.getFLCFragmentSoftBits(), message.getTimestamp());
                 receive(flco);
             }
             else
             {
                 FullLCMessage flco = mFLCAssemblerTimeslot2.process(voice.getEMB().getLCSS(),
-                    voice.getFLCFragment(), message.getTimestamp());
+                    voice.getFLCFragment(), voice.getFLCFragmentSoftBits(), message.getTimestamp());
                 receive(flco);
             }
 
             if(voice.hasCACH())
             {
                 CACH cach = voice.getCACH();
-                ShortLCMessage slco = mSLCAssembler.process(cach.getLCSS(), cach.getPayload(), message.getTimestamp());
+                ShortLCMessage slco = mSLCAssembler.process(cach.getLCSS(), cach.getPayload(),
+                    cach.getPayloadSoftBits(), message.getTimestamp());
                 receive(slco);
             }
         }
@@ -222,7 +240,8 @@ public class DMRMessageProcessor implements Listener<IMessage>
             if(dmrBurst.hasCACH())
             {
                 CACH cach = dmrBurst.getCACH();
-                ShortLCMessage slco = mSLCAssembler.process(cach.getLCSS(), cach.getPayload(), message.getTimestamp());
+                ShortLCMessage slco = mSLCAssembler.process(cach.getLCSS(), cach.getPayload(),
+                    cach.getPayloadSoftBits(), message.getTimestamp());
                 receive(slco);
             }
 
@@ -267,6 +286,12 @@ public class DMRMessageProcessor implements Listener<IMessage>
             else if(message instanceof UDTHeader header)
             {
                 mPacketSequenceAssembler.process(header);
+            }
+            //Any other data header (eg response or status) ends the current packet sequence so that the data blocks
+            //that follow it are not appended to, or CRC checked as part of, the previous packet.
+            else if(message instanceof DataHeader)
+            {
+                mPacketSequenceAssembler.dispatchPacketSequence(message.getTimeslot());
             }
             else if((message instanceof IDLEMessage || message instanceof Aloha || message instanceof Announcement) &&
                     message.getTimeslot() != 0)
@@ -358,6 +383,8 @@ public class DMRMessageProcessor implements Listener<IMessage>
     {
         if(mMessageListener != null && message != null)
         {
+            setIdentifierTimeslots(message);
+
             //Configure compressed talkgroups for the DMR talkgroup identifiers in the message.
             if(mConfigDMR.isUseCompressedTalkgroups())
             {
@@ -383,6 +410,81 @@ public class DMRMessageProcessor implements Listener<IMessage>
     }
 
     /**
+     * Sets the timeslot on the message's timeslot dependent identifiers (DMR talkgroups) according to where the
+     * identifier is used, so that aliases limited to a timeslot can be matched from the identifier alone.
+     *
+     * A channel grant is sent on the control channel's timeslot, but its talkgroup is used on the granted channel's
+     * timeslot.  A Capacity Max channel update carries a talkgroup for each timeslot of the channel.  Identifiers in
+     * all other messages are used on the message's timeslot (0 when the message isn't tied to a timeslot).
+     *
+     * @param message with identifiers
+     */
+    static void setIdentifierTimeslots(IMessage message)
+    {
+        try
+        {
+            if(message instanceof CapacityMaxOpenModeVoiceChannelUpdate update)
+            {
+                setTimeslot(update.getTalkgroupTS1(), 1);
+                setTimeslot(update.getTalkgroupTS2(), 2);
+                return;
+            }
+
+            if(message instanceof CapacityMaxAdvantageModeVoiceChannelUpdate update)
+            {
+                setTimeslot(update.getTalkgroupCH1TS1(), 1);
+                setTimeslot(update.getTalkgroupCH1TS2(), 2);
+                setTimeslot(update.getTalkgroupCH2TS1(), 1);
+                setTimeslot(update.getTalkgroupCH2TS2(), 2);
+                return;
+            }
+
+            int timeslot = message.getTimeslot();
+
+            if(message instanceof ChannelGrant grant)
+            {
+                timeslot = getTimeslot(grant.getChannel());
+            }
+            else if(message instanceof ConnectPlusDataChannelGrant grant)
+            {
+                timeslot = getTimeslot(grant.getChannel());
+            }
+            else if(message instanceof ConnectPlusVoiceChannelUser user)
+            {
+                timeslot = getTimeslot(user.getChannel());
+            }
+
+            for(Identifier identifier: message.getIdentifiers())
+            {
+                setTimeslot(identifier, timeslot);
+            }
+        }
+        catch(Exception e)
+        {
+            mLog.error("Error setting the timeslot on identifiers in message: {} [{}]", message, message.getClass());
+        }
+    }
+
+    /**
+     * Timeslot of the channel, or 0 when the channel is unknown.
+     */
+    private static int getTimeslot(DMRChannel channel)
+    {
+        return channel != null ? channel.getTimeslot() : 0;
+    }
+
+    /**
+     * Sets the timeslot on the identifier when it's timeslot dependent.
+     */
+    private static void setTimeslot(Identifier identifier, int timeslot)
+    {
+        if(identifier instanceof ITimeslotDependentIdentifier timeslotDependentIdentifier)
+        {
+            timeslotDependentIdentifier.setTimeslot(timeslot);
+        }
+    }
+
+    /**
      * Prepares for disposal
      */
     public void dispose()
@@ -396,7 +498,11 @@ public class DMRMessageProcessor implements Listener<IMessage>
     public void setMessageListener(Listener<IMessage> listener)
     {
         mMessageListener = listener;
-        mPacketSequenceAssembler.setMessageListener(listener);
+        mPacketSequenceAssembler.setMessageListener(listener == null ? null : message ->
+        {
+            setIdentifierTimeslots(message);
+            listener.receive(message);
+        });
     }
 
     /**

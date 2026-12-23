@@ -200,12 +200,12 @@ public class DMRDecoderStateSimplexTest
         }
 
         assertEquals(DMRSyncDetectMode.DIRECT_ONLY, monitor.getMode());
-        monitor.releaseAutomaticLock();
+        monitor.reset();
         assertEquals(DMRSyncDetectMode.AUTOMATIC, monitor.getMode());
 
         //Explicit locks (e.g. trunked traffic channels) are never released
         monitor.setMode(DMRSyncDetectMode.BASE_ONLY);
-        monitor.releaseAutomaticLock();
+        monitor.reset();
         assertEquals(DMRSyncDetectMode.BASE_ONLY, monitor.getMode());
     }
 }

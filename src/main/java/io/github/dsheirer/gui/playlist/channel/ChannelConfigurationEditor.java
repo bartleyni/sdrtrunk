@@ -21,18 +21,24 @@ package io.github.dsheirer.gui.playlist.channel;
 
 import io.github.dsheirer.alias.AliasModel;
 import io.github.dsheirer.controller.channel.Channel;
+import io.github.dsheirer.controller.channel.ChannelEvent;
+import io.github.dsheirer.gui.playlist.ExternalChangeGuard;
+import io.github.dsheirer.sample.Listener;
+import io.github.dsheirer.web.playlist.PlaylistConfig;
 import io.github.dsheirer.controller.channel.ChannelException;
 import io.github.dsheirer.eventbus.MyEventBus;
+import io.github.dsheirer.gui.control.AccessibleToggleSwitch;
 import io.github.dsheirer.gui.control.MaxLengthUnaryOperator;
 import io.github.dsheirer.gui.playlist.Editor;
-import io.github.dsheirer.gui.preference.PreferenceEditorType;
-import io.github.dsheirer.gui.preference.ViewUserPreferenceEditorRequest;
+import io.github.dsheirer.gui.settings.SettingsPageType;
+import io.github.dsheirer.gui.settings.ViewSettingsEditorRequest;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.config.AuxDecodeConfiguration;
+import io.github.dsheirer.module.decode.config.DecodeConfigJMBE;
 import io.github.dsheirer.module.decode.config.DecodeConfiguration;
 import io.github.dsheirer.module.log.config.EventLogConfiguration;
 import io.github.dsheirer.playlist.PlaylistManager;
-import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.record.config.RecordConfiguration;
 import io.github.dsheirer.source.config.SourceConfigTuner;
 import io.github.dsheirer.source.config.SourceConfiguration;
@@ -41,6 +47,7 @@ import io.github.dsheirer.util.ThreadPool;
 import java.util.Optional;
 import java.util.function.Predicate;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.collections.transformation.FilteredList;
@@ -48,6 +55,7 @@ import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
 import javafx.geometry.HPos;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
@@ -55,14 +63,18 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Slider;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.SpinnerValueFactory;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.TextInputDialog;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import jiconfont.icons.font_awesome.FontAwesome;
@@ -79,8 +91,16 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
     private final static Logger mLog = LoggerFactory.getLogger(ChannelConfigurationEditor.class);
 
     private PlaylistManager mPlaylistManager;
+    private final ExternalChangeGuard<Channel> mExternalChangeGuard =
+        new ExternalChangeGuard<>(this, PlaylistConfig::version, "channel");
+    private final Listener<ChannelEvent> mChannelChangeListener = event -> {
+        if(event.getEvent() == ChannelEvent.Event.NOTIFICATION_CONFIGURATION_CHANGE)
+        {
+            mExternalChangeGuard.changed(event.getChannel());
+        }
+    };
     protected TunerManager mTunerManager;
-    protected UserPreferences mUserPreferences;
+    protected Settings mSettings;
     protected EditorModificationListener mEditorModificationListener = new EditorModificationListener();
     private Button mPlayButton;
     private TextField mSystemField;
@@ -88,6 +108,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
     private TextField mNameField;
     private ComboBox<String> mAliasListComboBox;
     private Button mNewAliasListButton;
+    private CheckBox mAutoAddTalkerAliasesCheckBox;
     private GridPane mTextFieldPane;
     private Button mSaveButton;
     private Button mResetButton;
@@ -105,14 +126,14 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
      * Constructs an instance
      * @param playlistManager for playlists
      * @param tunerManager for tuners
-     * @param userPreferences for preferences
+     * @param settings for preferences
      */
     public ChannelConfigurationEditor(PlaylistManager playlistManager, TunerManager tunerManager,
-                                      UserPreferences userPreferences, IFilterProcessor filterProcessor)
+                                      Settings settings, IFilterProcessor filterProcessor)
     {
         mPlaylistManager = playlistManager;
         mTunerManager = tunerManager;
-        mUserPreferences = userPreferences;
+        mSettings = settings;
         mFilterProcessor = filterProcessor;
 
         setMaxWidth(Double.MAX_VALUE);
@@ -127,6 +148,9 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
         VBox.setVgrow(getTitledPanesScrollPane(), Priority.ALWAYS);
 
         getChildren().addAll(hbox, getTitledPanesScrollPane());
+
+        //Notice changes to the edited channel made elsewhere, for example through the web API
+        mPlaylistManager.getChannelModel().addListener(mChannelChangeListener);
     }
 
     /**
@@ -140,6 +164,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
     @Override
     public void dispose()
     {
+        mPlaylistManager.getChannelModel().removeListener(mChannelChangeListener);
     }
 
     /**
@@ -179,6 +204,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
         getNameField().setDisable(disable);
         getAliasListComboBox().setDisable(disable);
         getNewAliasListButton().setDisable(disable);
+        getAutoAddTalkerAliasesCheckBox().setDisable(disable);
         getAutoStartSwitch().setDisable(disable);
 
         if(channel != null)
@@ -202,6 +228,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
                 getAliasListComboBox().getSelectionModel().select(null);
             }
 
+            getAutoAddTalkerAliasesCheckBox().setSelected(channel.isAutoAddTalkerAliases());
             getAutoStartSwitch().selectedProperty().set(channel.isAutoStart());
             getAutoStartOrderSpinner().setDisable(!channel.isAutoStart());
             Integer order = channel.getAutoStartOrder();
@@ -243,6 +270,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             getSiteField().setText(null);
             getNameField().setText(null);
             getAliasListComboBox().getSelectionModel().select(null);
+            getAutoAddTalkerAliasesCheckBox().setSelected(false);
             getAutoStartSwitch().selectedProperty().set(false);
             getAutoStartOrderSpinner().setDisable(true);
             getAutoStartOrderSpinner().getValueFactory().setValue(0);
@@ -255,10 +283,19 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
         }
 
         modifiedProperty().setValue(false);
+        mExternalChangeGuard.loaded(channel);
     }
 
     @Override
     public void save()
+    {
+        mExternalChangeGuard.save(this::saveChanges);
+    }
+
+    /**
+     * Copies the editor values to the channel.
+     */
+    private void saveChanges()
     {
         if(modifiedProperty().get())
         {
@@ -269,6 +306,12 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             getItem().setName(" ");
             getItem().setName(getNameField().getText());
             getItem().setAliasListName(getAliasListComboBox().getSelectionModel().getSelectedItem());
+
+            if(providesTalkerAlias())
+            {
+                getItem().setAutoAddTalkerAliases(getAutoAddTalkerAliasesCheckBox().isSelected());
+            }
+
             getItem().setAutoStart(getAutoStartSwitch().isSelected());
 
             Integer order = getAutoStartOrderSpinner().getValue();
@@ -338,7 +381,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
                     }
 
                     if(requiresJmbeLibrarySetup() &&
-                       mUserPreferences.getJmbeLibraryPreference().getAlertIfMissingLibraryRequired() &&
+                       mSettings.getJmbeLibrarySettings().getAlertIfMissingLibraryRequired() &&
                        !getItem().processingProperty().get())
                     {
                         String content = "The decoder for this channel configuration requires the (optional) JMBE " +
@@ -358,7 +401,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
                         CheckBox checkBox = new CheckBox("Don't Show This Again");
                         checkBox.setOnAction(event1 -> {
                             boolean dontShowAgain = checkBox.isSelected();
-                            mUserPreferences.getJmbeLibraryPreference().setAlertIfMissingLibraryRequired(!dontShowAgain);
+                            mSettings.getJmbeLibrarySettings().setAlertIfMissingLibraryRequired(!dontShowAgain);
                         });
 
                         VBox contentBox = new VBox();
@@ -371,7 +414,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
 
                         if(optionalButtonType.isPresent() && optionalButtonType.get() == ButtonType.YES)
                         {
-                            MyEventBus.getGlobalEventBus().post(new ViewUserPreferenceEditorRequest(PreferenceEditorType.JMBE_LIBRARY));
+                            MyEventBus.getGlobalEventBus().post(new ViewSettingsEditorRequest(SettingsPageType.AUDIO_CODECS));
                             return;
                         }
                     }
@@ -433,7 +476,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
     {
         return getItem() != null &&
                getItem().getDecodeConfiguration().getDecoderType().providesMBEAudioFrames() &&
-               !mUserPreferences.getJmbeLibraryPreference().hasJmbeLibraryPath();
+               !mSettings.getJmbeLibrarySettings().hasJmbeLibraryPath();
     }
 
     /**
@@ -457,7 +500,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
     {
         if(mAutoStartSwitch == null)
         {
-            mAutoStartSwitch = new ToggleSwitch();
+            mAutoStartSwitch = new AccessibleToggleSwitch();
             mAutoStartSwitch.setDisable(true);
             mAutoStartSwitch.setDisable(true);
             mAutoStartSwitch.selectedProperty().addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
@@ -526,6 +569,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             int row = 0;
 
             Label systemLabel = new Label("System");
+            systemLabel.setLabelFor(getSystemField());
             GridPane.setHalignment(systemLabel, HPos.RIGHT);
             GridPane.setConstraints(systemLabel, 0, row);
             mTextFieldPane.getChildren().add(systemLabel);
@@ -535,6 +579,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             mTextFieldPane.getChildren().add(getSystemField());
 
             Label autoStartLabel = new Label("Auto-Start");
+            autoStartLabel.setLabelFor(getAutoStartSwitch());
             GridPane.setHalignment(autoStartLabel, HPos.RIGHT);
             GridPane.setConstraints(autoStartLabel, 2, row);
             mTextFieldPane.getChildren().add(autoStartLabel);
@@ -547,6 +592,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             mTextFieldPane.getChildren().add(getPlayButton());
 
             Label siteLabel = new Label("Site");
+            siteLabel.setLabelFor(getSiteField());
             GridPane.setHalignment(siteLabel, HPos.RIGHT);
             GridPane.setConstraints(siteLabel, 0, ++row);
             mTextFieldPane.getChildren().add(siteLabel);
@@ -556,6 +602,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             mTextFieldPane.getChildren().add(getSiteField());
 
             Label autoStartOrderLabel = new Label("Start Order");
+            autoStartOrderLabel.setLabelFor(getAutoStartOrderSpinner());
             GridPane.setHalignment(autoStartOrderLabel, HPos.RIGHT);
             GridPane.setConstraints(autoStartOrderLabel, 2, row);
             mTextFieldPane.getChildren().add(autoStartOrderLabel);
@@ -565,6 +612,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             mTextFieldPane.getChildren().add(getAutoStartOrderSpinner());
 
             Label nameLabel = new Label("Name");
+            nameLabel.setLabelFor(getNameField());
             GridPane.setHalignment(nameLabel, HPos.RIGHT);
             GridPane.setConstraints(nameLabel, 0, ++row);
             mTextFieldPane.getChildren().add(nameLabel);
@@ -574,6 +622,7 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
             mTextFieldPane.getChildren().add(getNameField());
 
             Label aliasListLabel = new Label("Alias List");
+            aliasListLabel.setLabelFor(getAliasListComboBox());
             GridPane.setHalignment(aliasListLabel, HPos.RIGHT);
             GridPane.setConstraints(aliasListLabel, 2, row);
             mTextFieldPane.getChildren().add(aliasListLabel);
@@ -584,6 +633,12 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
 
             GridPane.setConstraints(getNewAliasListButton(), 4, row);
             mTextFieldPane.getChildren().add(getNewAliasListButton());
+
+            if(providesTalkerAlias())
+            {
+                GridPane.setConstraints(getAutoAddTalkerAliasesCheckBox(), 3, ++row, 2, 1);
+                mTextFieldPane.getChildren().add(getAutoAddTalkerAliasesCheckBox());
+            }
         }
 
         return mTextFieldPane;
@@ -646,6 +701,33 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
         return mAliasListComboBox;
     }
 
+    /**
+     * Indicates if the decoder for this editor produces talker aliases.
+     */
+    private boolean providesTalkerAlias()
+    {
+        return getDecoderType() != null && getDecoderType().providesTalkerAlias();
+    }
+
+    /**
+     * Check box to automatically add decoded talker aliases to the selected alias list.
+     */
+    private CheckBox getAutoAddTalkerAliasesCheckBox()
+    {
+        if(mAutoAddTalkerAliasesCheckBox == null)
+        {
+            mAutoAddTalkerAliasesCheckBox = new CheckBox("Auto-Add Talker Aliases");
+            mAutoAddTalkerAliasesCheckBox.setDisable(true);
+            mAutoAddTalkerAliasesCheckBox.setTooltip(new Tooltip("Adds decoded talker aliases as radio aliases in " +
+                "the Talker Alias category.  Only radio aliases in that category are automatically renamed; existing " +
+                "radio aliases outside the category are left unchanged.  Move an alias out of the Talker Alias category " +
+                "to preserve a custom name.  Applies when the channel is (re)started."));
+            mAutoAddTalkerAliasesCheckBox.setOnAction(event -> modifiedProperty().set(true));
+        }
+
+        return mAutoAddTalkerAliasesCheckBox;
+    }
+
     private Button getNewAliasListButton()
     {
         if(mNewAliasListButton == null)
@@ -679,6 +761,90 @@ public abstract class ChannelConfigurationEditor extends Editor<Channel>
         }
 
         return mNewAliasListButton;
+    }
+
+    /**
+     * Adds the JMBE audio controls to the decoder grid as a nested grid so that they don't have to align with the
+     * columns of the decoder rows above them, and keeps column 3 of the decoder grid as the growing column.
+     * @param gridPane decoder grid
+     * @param row in the decoder grid
+     * @param title label for the audio controls
+     * @param noiseGainSlider for comfort noise insertion gain
+     * @param agcSwitch for automatic gain control
+     * @param toneGainSlider for tone generation gain
+     * @param legacyToneLevelsSwitch for legacy tone levels
+     */
+    protected void addAudioControls(GridPane gridPane, int row, String title, Slider noiseGainSlider,
+                                    ToggleSwitch agcSwitch, Slider toneGainSlider, ToggleSwitch legacyToneLevelsSwitch)
+    {
+        GridPane audioPane = new GridPane();
+        audioPane.setHgap(10);
+        audioPane.setVgap(10);
+
+        audioPane.add(new Label(title), 0, 0);
+        Label noiseGainLabel = new Label("Comfort Noise Volume:");
+        noiseGainLabel.setLabelFor(noiseGainSlider);
+        GridPane.setHalignment(noiseGainLabel, HPos.RIGHT);
+        audioPane.add(noiseGainLabel, 1, 0);
+        audioPane.add(createSliderWithReset(noiseGainSlider, DecodeConfigJMBE.DEFAULT_COMFORT_NOISE_GAIN,
+            "Reset comfort noise volume"), 2, 0);
+        Label agcLabel = new Label("AGC:");
+        agcLabel.setLabelFor(agcSwitch);
+        agcLabel.setTooltip(agcSwitch.getTooltip());
+        GridPane.setHalignment(agcLabel, HPos.RIGHT);
+        audioPane.add(agcLabel, 3, 0);
+        audioPane.add(agcSwitch, 4, 0);
+
+        Label toneGainLabel = new Label("Tone Volume:");
+        toneGainLabel.setLabelFor(toneGainSlider);
+        GridPane.setHalignment(toneGainLabel, HPos.RIGHT);
+        audioPane.add(toneGainLabel, 1, 1);
+        audioPane.add(createSliderWithReset(toneGainSlider, DecodeConfigJMBE.DEFAULT_TONE_GAIN, "Reset tone volume"), 2, 1);
+        Label legacyToneLevelsLabel = new Label("Use Legacy Tone Levels:");
+        legacyToneLevelsLabel.setLabelFor(legacyToneLevelsSwitch);
+        legacyToneLevelsLabel.setTooltip(legacyToneLevelsSwitch.getTooltip());
+        GridPane.setHalignment(legacyToneLevelsLabel, HPos.RIGHT);
+        audioPane.add(legacyToneLevelsLabel, 3, 1);
+        audioPane.add(legacyToneLevelsSwitch, 4, 1);
+
+        ColumnConstraints growColumn = new ColumnConstraints();
+        growColumn.setHgrow(Priority.ALWAYS);
+        gridPane.getColumnConstraints().addAll(new ColumnConstraints(), new ColumnConstraints(), new ColumnConstraints(),
+            growColumn);
+        gridPane.add(audioPane, 0, row, 6, 1);
+    }
+
+    /**
+     * Creates a horizontally growing box containing the slider and, to the right of the slider, a label showing the
+     * current slider value and a small reset button.  The label and button track the disabled state of the slider.
+     * @param slider to wrap
+     * @param defaultValue to apply to the slider when the reset button is clicked
+     * @param resetName accessible name for the reset button, announced by screen readers
+     * @return box containing the slider, the value label and the reset button
+     */
+    private HBox createSliderWithReset(Slider slider, double defaultValue, String resetName)
+    {
+        IconNode resetIcon = new IconNode(FontAwesome.UNDO);
+        resetIcon.setIconSize(10);
+
+        Button resetButton = new Button();
+        resetIcon.fillProperty().bind(resetButton.textFillProperty());
+        resetButton.setGraphic(resetIcon);
+        resetButton.setTooltip(new Tooltip("Reset to default value"));
+        resetButton.setAccessibleText(resetName);
+        resetButton.disableProperty().bind(slider.disableProperty());
+        resetButton.setOnAction(event -> slider.setValue(defaultValue));
+
+        Label valueLabel = new Label();
+        valueLabel.textProperty().bind(Bindings.format("%.2f", slider.valueProperty()));
+        valueLabel.disableProperty().bind(slider.disableProperty());
+        valueLabel.setMinWidth(Region.USE_PREF_SIZE);
+
+        HBox box = new HBox(5, slider, valueLabel, resetButton);
+        box.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        GridPane.setHgrow(box, Priority.ALWAYS);
+        return box;
     }
 
     private VBox getButtonBox()

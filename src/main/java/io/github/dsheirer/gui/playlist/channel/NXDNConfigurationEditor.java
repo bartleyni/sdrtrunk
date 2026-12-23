@@ -19,6 +19,8 @@
 
 package io.github.dsheirer.gui.playlist.channel;
 
+import io.github.dsheirer.gui.control.AccessibilityUtil;
+import io.github.dsheirer.gui.control.AccessibleToggleSwitch;
 import io.github.dsheirer.gui.control.IntegerTextField;
 import io.github.dsheirer.gui.playlist.eventlog.EventLogConfigurationEditor;
 import io.github.dsheirer.gui.playlist.record.RecordConfigurationEditor;
@@ -26,6 +28,7 @@ import io.github.dsheirer.gui.playlist.source.FrequencyEditor;
 import io.github.dsheirer.gui.playlist.source.FrequencyField;
 import io.github.dsheirer.gui.playlist.source.SourceConfigurationEditor;
 import io.github.dsheirer.module.decode.DecoderType;
+import io.github.dsheirer.module.decode.config.AccessCodeFilter;
 import io.github.dsheirer.module.decode.config.AuxDecodeConfiguration;
 import io.github.dsheirer.module.decode.config.DecodeConfiguration;
 import io.github.dsheirer.module.decode.dmr.DecodeConfigDMR;
@@ -37,7 +40,7 @@ import io.github.dsheirer.module.decode.nxdn.layer3.type.TransmissionMode;
 import io.github.dsheirer.module.log.EventLogType;
 import io.github.dsheirer.module.log.config.EventLogConfiguration;
 import io.github.dsheirer.playlist.PlaylistManager;
-import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.record.RecorderType;
 import io.github.dsheirer.record.config.RecordConfiguration;
 import io.github.dsheirer.source.config.SourceConfiguration;
@@ -54,11 +57,13 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.Slider;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.SpinnerValueFactory;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TitledPane;
+import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.GridPane;
@@ -93,17 +98,22 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
     private ComboBox<Encoding> mEncodingComboBox;
     private ToggleSwitch mIgnoreDataCallsToggle;
     private ToggleSwitch mIgnoreEncryptedCallsToggle;
+    private ToggleSwitch mJmbeAGCButton;
+    private Slider mJmbeToneGainSlider;
+    private ToggleSwitch mJmbeLegacyToneLevelsButton;
+    private Slider mJmbeNoiseGainSlider;
+    private AccessCodeFilterEditor mRanFilterEditor;
 
     /**
      * Constructs an instance
      * @param playlistManager for playlists
      * @param tunerManager for tuners
-     * @param userPreferences for preferences
+     * @param settings for preferences
      */
     public NXDNConfigurationEditor(PlaylistManager playlistManager, TunerManager tunerManager,
-                                   UserPreferences userPreferences, IFilterProcessor filterProcessor)
+                                   Settings settings, IFilterProcessor filterProcessor)
     {
-        super(playlistManager, tunerManager, userPreferences, filterProcessor);
+        super(playlistManager, tunerManager, settings, filterProcessor);
         getTitledPanesBox().getChildren().add(getSourcePane());
         getTitledPanesBox().getChildren().add(getDecoderPane());
         getTitledPanesBox().getChildren().add(getEventLogPane());
@@ -143,6 +153,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
             int row = 0;
 
             Label mode = new Label("Mode:");
+            AccessibilityUtil.labelGroup(mode, getTransmissionModeButton());
             GridPane.setHalignment(mode, HPos.RIGHT);
             GridPane.setConstraints(mode, 0, row);
             gridPane.getChildren().add(mode);
@@ -151,6 +162,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
             gridPane.getChildren().add(getTransmissionModeButton());
 
             Label encoding = new Label("Talker Alias Encoding:");
+            encoding.setLabelFor(getEncodingComboBox());
             GridPane.setHalignment(encoding, HPos.RIGHT);
             GridPane.setConstraints(encoding, 2, row);
             gridPane.getChildren().add(encoding);
@@ -159,6 +171,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
             gridPane.getChildren().add(getEncodingComboBox());
 
             Label poolSizeLabel = new Label("Max Traffic Channels");
+            poolSizeLabel.setLabelFor(getTrafficChannelPoolSizeSpinner());
             GridPane.setHalignment(poolSizeLabel, HPos.RIGHT);
             GridPane.setConstraints(poolSizeLabel, 4, row);
             gridPane.getChildren().add(poolSizeLabel);
@@ -200,14 +213,24 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
             editorBox.setSpacing(5);
 
             Label lcnLabel = new Label("Channel Number");
+            lcnLabel.setLabelFor(getChannelField());
             editorBox.getChildren().addAll(lcnLabel, getChannelField());
 
             Label downlinkLabel = new Label("Downlink Frequency (MHz)");
+            downlinkLabel.setLabelFor(getDownlinkFrequencyField());
             downlinkLabel.setPadding(new Insets(0,0,0,5));
             editorBox.getChildren().addAll(downlinkLabel,getDownlinkFrequencyField());
 
             GridPane.setConstraints(editorBox, 0, row, 4, 1);
             gridPane.getChildren().add(editorBox);
+
+            row++;
+            GridPane.setConstraints(getRanFilterEditor(), 0, row, 8, 1);
+            gridPane.getChildren().add(getRanFilterEditor());
+
+            row++;
+            addAudioControls(gridPane, row, "AMBE Audio", getJmbeNoiseGainSlider(), getJmbeAGCButton(),
+                getJmbeToneGainSlider(), getJmbeLegacyToneLevelsButton());
 
             mDecoderPane.setContent(gridPane);
         }
@@ -303,6 +326,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
         if(mChannelMapTable == null)
         {
             mChannelMapTable = new TableView<>(FXCollections.observableArrayList(ObservableChannelFrequency.extractor()));
+            mChannelMapTable.setAccessibleText("Channel number (LCN) to frequency map");
             mChannelMapTable.setPrefHeight(100.0);
 
             TableColumn<ObservableChannelFrequency,Number> channelColumn = new TableColumn<>("Channel");
@@ -353,6 +377,8 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
                         //Only set modified if the toggle changed from one to the other
                         modifiedProperty().set(true);
                     }
+
+                    updateRanFilterAvailability();
                 });
         }
 
@@ -392,6 +418,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
         if(mAddTimeslotFrequencyButton == null)
         {
             mAddTimeslotFrequencyButton = new Button("Add");
+            mAddTimeslotFrequencyButton.setAccessibleText("Add channel frequency");
             mAddTimeslotFrequencyButton.setMaxWidth(Double.MAX_VALUE);
             mAddTimeslotFrequencyButton.setOnAction(event -> addChannelFrequency());
         }
@@ -416,6 +443,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
         if(mDeleteButton == null)
         {
             mDeleteButton = new Button("Delete");
+            mDeleteButton.setAccessibleText("Delete channel frequency");
             mDeleteButton.setDisable(true);
             mDeleteButton.setMaxWidth(Double.MAX_VALUE);
             mDeleteButton.setOnAction(event -> {
@@ -504,13 +532,38 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
     }
 
     /**
+     * RAN filter editor.  The RAN filter isn't available in Type-D mode, where the RAN isn't decoded.
+     */
+    private AccessCodeFilterEditor getRanFilterEditor()
+    {
+        if(mRanFilterEditor == null)
+        {
+            mRanFilterEditor = new AccessCodeFilterEditor("RAN", DecodeConfigNXDN.RAN_MAXIMUM, 1, false,
+                AccessCodeFilter.Format.DECIMAL, modifiedProperty());
+        }
+
+        return mRanFilterEditor;
+    }
+
+    /**
+     * Updates the RAN filter editor for the selected transmission mode.
+     */
+    private void updateRanFilterAvailability()
+    {
+        Toggle selected = getTransmissionModeButton().getToggleGroup().getSelectedToggle();
+        boolean typeD = selected != null && selected.getUserData() == TransmissionMode.TYPE_D;
+        getRanFilterEditor().setUnavailable(typeD ? "RAN filter isn't available in Type-D mode" : null);
+    }
+
+    /**
      * Toggle switch for ignore data calls.
      */
     private ToggleSwitch getIgnoreDataCallsToggle()
     {
         if(mIgnoreDataCallsToggle == null)
         {
-            mIgnoreDataCallsToggle = new ToggleSwitch("Data Calls");
+            mIgnoreDataCallsToggle = new AccessibleToggleSwitch("Data Calls");
+            mIgnoreDataCallsToggle.setAccessibleText("Ignore data calls");
             mIgnoreDataCallsToggle.setDisable(true);
             mIgnoreDataCallsToggle.selectedProperty().addListener((o, ov, nv) -> modifiedProperty().set(true));
         }
@@ -525,12 +578,67 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
     {
         if(mIgnoreEncryptedCallsToggle == null)
         {
-            mIgnoreEncryptedCallsToggle = new ToggleSwitch("Encrypted Calls");
+            mIgnoreEncryptedCallsToggle = new AccessibleToggleSwitch("Encrypted Calls");
+            mIgnoreEncryptedCallsToggle.setAccessibleText("Ignore encrypted calls");
             mIgnoreEncryptedCallsToggle.setDisable(true);
             mIgnoreEncryptedCallsToggle.selectedProperty().addListener((o, ov, nv) -> modifiedProperty().set(true));
         }
 
         return mIgnoreEncryptedCallsToggle;
+    }
+
+    public ToggleSwitch getJmbeAGCButton()
+    {
+        if(mJmbeAGCButton == null)
+        {
+            mJmbeAGCButton = new AccessibleToggleSwitch();
+            mJmbeAGCButton.setTooltip(new Tooltip("Automatic Gain Control to automatically adjust call audio volume"));
+            mJmbeAGCButton.setDisable(true);
+            mJmbeAGCButton.selectedProperty().addListener((o, old, n) -> modifiedProperty().set(true));
+        }
+
+        return mJmbeAGCButton;
+    }
+
+    private ToggleSwitch getJmbeLegacyToneLevelsButton()
+    {
+        if(mJmbeLegacyToneLevelsButton == null)
+        {
+            mJmbeLegacyToneLevelsButton = new AccessibleToggleSwitch();
+            mJmbeLegacyToneLevelsButton.setTooltip(new Tooltip(
+                "Restore JMBE 1.x AMBE tone levels. Requires a supporting JMBE library; " +
+                "stock libraries ignore this option. Tone Volume still adjusts the selected level."));
+            mJmbeLegacyToneLevelsButton.setDisable(true);
+            mJmbeLegacyToneLevelsButton.selectedProperty().addListener(
+                (o, oldValue, newValue) -> modifiedProperty().set(true));
+        }
+        return mJmbeLegacyToneLevelsButton;
+    }
+
+    public Slider getJmbeToneGainSlider()
+    {
+        if(mJmbeToneGainSlider == null)
+        {
+            mJmbeToneGainSlider = new Slider(0.0, 1.0, 1.0);
+            mJmbeToneGainSlider.setTooltip(new Tooltip("Tone generation volume: 0.0 (no tones) to 1.0 (default)"));
+            mJmbeToneGainSlider.setDisable(true);
+            mJmbeToneGainSlider.valueProperty().addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
+        }
+
+        return mJmbeToneGainSlider;
+    }
+
+    public Slider getJmbeNoiseGainSlider()
+    {
+        if(mJmbeNoiseGainSlider == null)
+        {
+            mJmbeNoiseGainSlider = new Slider(0.0, 1.0, 1.0);
+            mJmbeNoiseGainSlider.setTooltip(new Tooltip("Comfort noise insertion volume: 0.0 (no noise) to 1.0 (default)"));
+            mJmbeNoiseGainSlider.setDisable(true);
+            mJmbeNoiseGainSlider.valueProperty().addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
+        }
+
+        return mJmbeNoiseGainSlider;
     }
 
     /**
@@ -579,22 +687,29 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
     @Override
     protected void setDecoderConfiguration(DecodeConfiguration config)
     {
-        getTransmissionModeButton().setDisable(config == null);
-        getTrafficChannelPoolSizeSpinner().setDisable(config == null);
+        boolean disable = config == null;
+        getTransmissionModeButton().setDisable(disable);
+        getTrafficChannelPoolSizeSpinner().setDisable(disable);
         getChannelMapTable().getItems().clear();
-        getChannelMapTable().setDisable(config == null);
-        getAddTimeslotFrequencyButton().setDisable(config == null);
+        getChannelMapTable().setDisable(disable);
+        getAddTimeslotFrequencyButton().setDisable(disable);
         getDeleteButton().setDisable(true);
         getChannelField().set(0);
         getChannelField().setDisable(true);
         getDownlinkFrequencyField().set(0);
         getDownlinkFrequencyField().setDisable(true);
-        getChannelRotationDelaySpinner().setDisable(config == null);
-        getIgnoreDataCallsToggle().setDisable(config == null);
-        getIgnoreEncryptedCallsToggle().setDisable(config == null);
+        getChannelRotationDelaySpinner().setDisable(disable);
+        getIgnoreDataCallsToggle().setDisable(disable);
+        getIgnoreEncryptedCallsToggle().setDisable(disable);
+        getJmbeAGCButton().setDisable(disable);
+        getJmbeNoiseGainSlider().setDisable(disable);
+        getJmbeToneGainSlider().setDisable(disable);
+        getJmbeLegacyToneLevelsButton().setDisable(disable);
+        getRanFilterEditor().setEditorDisabled(disable);
 
         if(config instanceof DecodeConfigNXDN configNXDN)
         {
+            getRanFilterEditor().setFilter(configNXDN.getRanFilter());
             for(ToggleButton toggle: getTransmissionModeButton().getButtons())
             {
                 if(toggle.getUserData() == configNXDN.getTransmissionMode())
@@ -603,6 +718,7 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
                 }
             }
 
+            updateRanFilterAvailability();
             getTrafficChannelPoolSizeSpinner().getValueFactory().setValue(configNXDN.getTrafficChannelPoolSize());
 
             for(ChannelFrequency channelFrequency: configNXDN.getChannelMap())
@@ -612,13 +728,22 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
 
             getIgnoreDataCallsToggle().setSelected(configNXDN.isIgnoreDataCalls());
             getIgnoreEncryptedCallsToggle().setSelected(configNXDN.isIgnoreEncryptedCalls());
+            getJmbeAGCButton().setSelected(configNXDN.isAGC());
+            getJmbeNoiseGainSlider().setValue(configNXDN.getComfortNoiseGain());
+            getJmbeToneGainSlider().setValue(configNXDN.getToneGain());
+            getJmbeLegacyToneLevelsButton().setSelected(configNXDN.isLegacyToneLevels());
         }
         else
         {
             getTrafficChannelPoolSizeSpinner().getValueFactory().setValue(0);
             getChannelRotationDelaySpinner().getValueFactory().setValue(200);
             getIgnoreDataCallsToggle().setSelected(false);
+            getRanFilterEditor().setFilter(null);
             getIgnoreEncryptedCallsToggle().setSelected(false);
+            getJmbeAGCButton().setSelected(false);
+            getJmbeNoiseGainSlider().setValue(0);
+            getJmbeToneGainSlider().setValue(0);
+            getJmbeLegacyToneLevelsButton().setSelected(false);
         }
     }
 
@@ -651,6 +776,11 @@ public class NXDNConfigurationEditor extends ChannelConfigurationEditor
         config.setChannelMap(channelFrequencies);
         config.setIgnoreDataCalls(getIgnoreDataCallsToggle().isSelected());
         config.setIgnoreEncryptedCalls(getIgnoreEncryptedCallsToggle().isSelected());
+        config.setAGC(getJmbeAGCButton().selectedProperty().getValue());
+        config.setComfortNoiseGain((float)getJmbeNoiseGainSlider().getValue());
+        config.setToneGain((float)getJmbeToneGainSlider().getValue());
+        config.setLegacyToneLevels(getJmbeLegacyToneLevelsButton().isSelected());
+        config.setRanFilter(getRanFilterEditor().getFilter());
         getItem().setDecodeConfiguration(config);
     }
 

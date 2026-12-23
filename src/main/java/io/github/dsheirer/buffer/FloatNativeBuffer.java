@@ -82,6 +82,16 @@ public class FloatNativeBuffer extends AbstractNativeBuffer
         return mInterleavedComplexSamples.length / 2;
     }
 
+    /**
+     * Interleaved complex samples of this buffer, without a copy, for a consumer that processes them in place.  The
+     * array is shared with every listener of this buffer: read it only, and only during the call that delivered the
+     * buffer.  Don't modify or retain it.
+     */
+    public float[] getInterleavedSamples()
+    {
+        return mInterleavedComplexSamples;
+    }
+
     private class ComplexSamplesIterator implements  Iterator<ComplexSamples>
     {
         private int mBufferPointer = 0;
@@ -100,8 +110,10 @@ public class FloatNativeBuffer extends AbstractNativeBuffer
                 throw new IllegalStateException("No more samples");
             }
 
-            float[] chunk = Arrays.copyOfRange(mInterleavedComplexSamples, mBufferPointer, mBufferPointer + BUFFER_SIZE * 2);
-            mBufferPointer += BUFFER_SIZE * 2;
+            //The final chunk holds the remaining samples, so that it isn't padded with zero valued samples
+            int end = Math.min(mBufferPointer + BUFFER_SIZE * 2, mInterleavedComplexSamples.length);
+            float[] chunk = Arrays.copyOfRange(mInterleavedComplexSamples, mBufferPointer, end);
+            mBufferPointer = end;
 
             return SampleUtils.deinterleave(chunk, getTimestamp());
         }
@@ -125,8 +137,10 @@ public class FloatNativeBuffer extends AbstractNativeBuffer
                 throw new IllegalStateException("No more samples");
             }
 
-            float[] chunk = Arrays.copyOfRange(mInterleavedComplexSamples, mBufferPointer, mBufferPointer + BUFFER_SIZE * 2);
-            mBufferPointer += BUFFER_SIZE * 2;
+            //The final chunk holds the remaining samples, so that it isn't padded with zero valued samples
+            int end = Math.min(mBufferPointer + BUFFER_SIZE * 2, mInterleavedComplexSamples.length);
+            float[] chunk = Arrays.copyOfRange(mInterleavedComplexSamples, mBufferPointer, end);
+            mBufferPointer = end;
 
             return new InterleavedComplexSamples(chunk, getTimestamp());
         }

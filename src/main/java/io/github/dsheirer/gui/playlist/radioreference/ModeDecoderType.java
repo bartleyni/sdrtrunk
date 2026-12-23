@@ -32,15 +32,16 @@ public enum ModeDecoderType
     AM("am", DecoderType.AM),
     APCO25("p25", DecoderType.P25_PHASE1),
     DMR("dmr", DecoderType.DMR),
-    DSTAR("d-star", null),
+    DSTAR("d-star", DecoderType.DSTAR),
     FM("fm", DecoderType.NBFM),
     FMN("fmn", DecoderType.NBFM),
     NXDN48("nxdn48", DecoderType.NXDN),
     NXDN96("nxdn96", DecoderType.NXDN),
     TELM("telm", null),
+    TETRA("tetra", DecoderType.TETRA),
     USB("usb", null),
     LSB("lsb", null),
-    YAESU_SYSTEM_FUSION("ysf", null),
+    YAESU_SYSTEM_FUSION("ysf", DecoderType.YSF),
     UNKNOWN("UNKNOWN", null);
 
     private String mValue;
@@ -70,8 +71,28 @@ public enum ModeDecoderType
     }
 
     /**
-     * Lookup the entry that matches the mode
-     *
+     * Lookup the matching entry for a radio reference mode name, e.g. FMN
+     * @param name of the mode
+     * @return matching entry or UNKNOWN
+     */
+    public static ModeDecoderType fromName(String name)
+    {
+        if(name != null)
+        {
+            for(ModeDecoderType modeDecoderType : ModeDecoderType.values())
+            {
+                if(modeDecoderType.getValue().contentEquals(name.trim().toLowerCase()))
+                {
+                    return modeDecoderType;
+                }
+            }
+        }
+
+        return UNKNOWN;
+    }
+
+    /**
+     * Lookup the matching entry for the radio reference mode
      * @param mode to match
      * @return matching entry or UNKNOWN
      */

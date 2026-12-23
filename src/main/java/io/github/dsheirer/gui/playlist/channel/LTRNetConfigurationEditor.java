@@ -19,6 +19,7 @@
 
 package io.github.dsheirer.gui.playlist.channel;
 
+import io.github.dsheirer.gui.control.AccessibilityUtil;
 import io.github.dsheirer.gui.playlist.decoder.AuxDecoderConfigurationEditor;
 import io.github.dsheirer.gui.playlist.eventlog.EventLogConfigurationEditor;
 import io.github.dsheirer.gui.playlist.record.RecordConfigurationEditor;
@@ -32,7 +33,7 @@ import io.github.dsheirer.module.decode.ltrnet.DecodeConfigLTRNet;
 import io.github.dsheirer.module.log.EventLogType;
 import io.github.dsheirer.module.log.config.EventLogConfiguration;
 import io.github.dsheirer.playlist.PlaylistManager;
-import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.record.RecorderType;
 import io.github.dsheirer.record.config.RecordConfiguration;
 import io.github.dsheirer.source.config.SourceConfiguration;
@@ -64,6 +65,7 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
     private TitledPane mRecordPane;
     private TitledPane mSourcePane;
     private SegmentedButton mDirectionButton;
+    private FMChannelBandwidthButton mBandwidthButton;
     private SourceConfigurationEditor mSourceConfigurationEditor;
     private AuxDecoderConfigurationEditor mAuxDecoderConfigurationEditor;
     private EventLogConfigurationEditor mEventLogConfigurationEditor;
@@ -73,12 +75,12 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
      * Constructs an instance
      * @param playlistManager for playlists
      * @param tunerManager for tuners
-     * @param userPreferences for preferences
+     * @param settings for preferences
      */
     public LTRNetConfigurationEditor(PlaylistManager playlistManager, TunerManager tunerManager,
-                                     UserPreferences userPreferences, IFilterProcessor filterProcessor)
+                                     Settings settings, IFilterProcessor filterProcessor)
     {
-        super(playlistManager, tunerManager, userPreferences, filterProcessor);
+        super(playlistManager, tunerManager, settings, filterProcessor);
         getTitledPanesBox().getChildren().add(getSourcePane());
         getTitledPanesBox().getChildren().add(getDecoderPane());
         getTitledPanesBox().getChildren().add(getAuxDecoderPane());
@@ -116,6 +118,8 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
                 //again when the pane is expanded.  This state is detected by a null selected toggle.
                 if(newValue)
                 {
+                    getBandwidthButton().reselect();
+
                     if(getDirectionButton().getToggleGroup().getSelectedToggle() == null)
                     {
                         if(getItem().getDecodeConfiguration() instanceof DecodeConfigLTRNet)
@@ -144,8 +148,10 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
             GridPane gridPane = new GridPane();
             gridPane.setPadding(new Insets(10,10,10,10));
             gridPane.setHgap(10);
+            gridPane.setVgap(10);
 
             Label directionLabel = new Label("Direction");
+            AccessibilityUtil.labelGroup(directionLabel, getDirectionButton());
             GridPane.setHalignment(directionLabel, HPos.LEFT);
             GridPane.setConstraints(directionLabel, 0, 0);
             gridPane.getChildren().add(directionLabel);
@@ -156,6 +162,15 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
             Label instructions = new Label("OSW: repeater output signaling (default).  ISW: repeater input signaling");
             GridPane.setConstraints(instructions, 2, 0);
             gridPane.getChildren().addAll(instructions);
+
+            Label bandwidthLabel = new Label("Channel Bandwidth");
+            AccessibilityUtil.labelGroup(bandwidthLabel, getBandwidthButton());
+            GridPane.setHalignment(bandwidthLabel, HPos.LEFT);
+            GridPane.setConstraints(bandwidthLabel, 0, 1);
+            gridPane.getChildren().add(bandwidthLabel);
+
+            GridPane.setConstraints(getBandwidthButton(), 1, 1);
+            gridPane.getChildren().add(getBandwidthButton());
 
             mDecoderPane.setContent(gridPane);
         }
@@ -273,6 +288,16 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
         return mDirectionButton;
     }
 
+    private FMChannelBandwidthButton getBandwidthButton()
+    {
+        if(mBandwidthButton == null)
+        {
+            mBandwidthButton = new FMChannelBandwidthButton(modifiedProperty());
+        }
+
+        return mBandwidthButton;
+    }
+
     private RecordConfigurationEditor getRecordConfigurationEditor()
     {
         if(mRecordConfigurationEditor == null)
@@ -294,6 +319,8 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
         if(config instanceof DecodeConfigLTRNet)
         {
             getDirectionButton().setDisable(false);
+            getBandwidthButton().setDisable(false);
+            getBandwidthButton().setBandwidth(((DecodeConfigLTRNet)config).getBandwidth());
             DecodeConfigLTRNet decodeConfig = (DecodeConfigLTRNet)config;
             MessageDirection direction = decodeConfig.getMessageDirection();
 
@@ -311,6 +338,8 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
         else
         {
             getDirectionButton().setDisable(true);
+            getBandwidthButton().setDisable(true);
+            getBandwidthButton().setBandwidth(null);
 
             for(Toggle toggle: getDirectionButton().getToggleGroup().getToggles())
             {
@@ -341,6 +370,7 @@ public class LTRNetConfigurationEditor extends ChannelConfigurationEditor
         }
 
         config.setMessageDirection(messageDirection);
+        config.setBandwidth(getBandwidthButton().getBandwidth());
         getItem().setDecodeConfiguration(config);
     }
 

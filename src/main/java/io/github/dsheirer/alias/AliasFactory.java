@@ -25,20 +25,29 @@ import io.github.dsheirer.alias.action.script.ScriptAction;
 import io.github.dsheirer.alias.id.AliasID;
 import io.github.dsheirer.alias.id.broadcast.BroadcastChannel;
 import io.github.dsheirer.alias.id.dcs.Dcs;
+import io.github.dsheirer.alias.id.follow.DoNotFollow;
+import io.github.dsheirer.alias.id.callsign.Callsign;
 import io.github.dsheirer.alias.id.esn.Esn;
 import io.github.dsheirer.alias.id.legacy.mobileID.Min;
 import io.github.dsheirer.alias.id.legacy.siteID.SiteID;
 import io.github.dsheirer.alias.id.lojack.LoJackFunctionAndID;
 import io.github.dsheirer.alias.id.priority.Priority;
+import io.github.dsheirer.alias.id.radio.NXDNTypeDRadio;
+import io.github.dsheirer.alias.id.radio.NXDNTypeDRadioRange;
 import io.github.dsheirer.alias.id.radio.P25FullyQualifiedRadio;
 import io.github.dsheirer.alias.id.radio.Radio;
 import io.github.dsheirer.alias.id.radio.RadioRange;
+import io.github.dsheirer.alias.id.radio.TetraRadio;
 import io.github.dsheirer.alias.id.record.Record;
 import io.github.dsheirer.alias.id.status.UnitStatusID;
 import io.github.dsheirer.alias.id.status.UserStatusID;
+import io.github.dsheirer.alias.id.talkgroup.DMRTimeslotTalkgroup;
+import io.github.dsheirer.alias.id.talkgroup.NXDNTypeDTalkgroup;
+import io.github.dsheirer.alias.id.talkgroup.NXDNTypeDTalkgroupRange;
 import io.github.dsheirer.alias.id.talkgroup.P25FullyQualifiedTalkgroup;
 import io.github.dsheirer.alias.id.talkgroup.Talkgroup;
 import io.github.dsheirer.alias.id.talkgroup.TalkgroupRange;
+import io.github.dsheirer.alias.id.talkgroup.TetraTalkgroup;
 import io.github.dsheirer.alias.id.tone.TonesID;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,6 +72,8 @@ public class AliasFactory
                 Dcs copyDcs = new Dcs();
                 copyDcs.setDCSCode(originalDcs.getDCSCode());
                 return copyDcs;
+            case CALLSIGN:
+                return new Callsign(((Callsign)id).getCallsign());
             case ESN:
                 Esn originalESN = (Esn)id;
                 Esn copyESN = new Esn();
@@ -79,6 +90,31 @@ public class AliasFactory
                 Min copyMin = new Min();
                 copyMin.setMin(originalMin.getMin());
                 return copyMin;
+            case NXDN_TYPE_D_RADIO_ID:
+                NXDNTypeDRadio originalTypeDRadio = (NXDNTypeDRadio)id;
+                NXDNTypeDRadio copyTypeDRadio = new NXDNTypeDRadio(originalTypeDRadio.getHomeRepeater(),
+                        originalTypeDRadio.getIdentifier());
+                copyTypeDRadio.setOverlap(originalTypeDRadio.overlapProperty().get());
+                return copyTypeDRadio;
+            case NXDN_TYPE_D_RADIO_ID_RANGE:
+                NXDNTypeDRadioRange originalTypeDRadioRange = (NXDNTypeDRadioRange)id;
+                NXDNTypeDRadioRange copyTypeDRadioRange = new NXDNTypeDRadioRange(originalTypeDRadioRange.getHomeRepeater(),
+                        originalTypeDRadioRange.getMinIdentifier(), originalTypeDRadioRange.getMaxIdentifier());
+                copyTypeDRadioRange.setOverlap(originalTypeDRadioRange.overlapProperty().get());
+                return copyTypeDRadioRange;
+            case NXDN_TYPE_D_TALKGROUP:
+                NXDNTypeDTalkgroup originalTypeDTalkgroup = (NXDNTypeDTalkgroup)id;
+                NXDNTypeDTalkgroup copyTypeDTalkgroup = new NXDNTypeDTalkgroup(originalTypeDTalkgroup.getHomeRepeater(),
+                        originalTypeDTalkgroup.getIdentifier());
+                copyTypeDTalkgroup.setOverlap(originalTypeDTalkgroup.overlapProperty().get());
+                return copyTypeDTalkgroup;
+            case NXDN_TYPE_D_TALKGROUP_RANGE:
+                NXDNTypeDTalkgroupRange originalTypeDTalkgroupRange = (NXDNTypeDTalkgroupRange)id;
+                NXDNTypeDTalkgroupRange copyTypeDTalkgroupRange = new NXDNTypeDTalkgroupRange(
+                        originalTypeDTalkgroupRange.getHomeRepeater(), originalTypeDTalkgroupRange.getMinIdentifier(),
+                        originalTypeDTalkgroupRange.getMaxIdentifier());
+                copyTypeDTalkgroupRange.setOverlap(originalTypeDTalkgroupRange.overlapProperty().get());
+                return copyTypeDTalkgroupRange;
             case P25_FULLY_QUALIFIED_RADIO_ID:
                 P25FullyQualifiedRadio originalP25 = (P25FullyQualifiedRadio) id;
                 P25FullyQualifiedRadio copyP25 = new P25FullyQualifiedRadio(originalP25.getWacn(),
@@ -91,6 +127,18 @@ public class AliasFactory
                         originalFqt.getSystem(), originalFqt.getValue());
                 copyFqt.setOverlap(originalFqt.overlapProperty().get());
                 return copyFqt;
+            case TETRA_RADIO_ID:
+                TetraRadio originalTetraRadio = (TetraRadio)id;
+                TetraRadio copyTetraRadio = new TetraRadio(originalTetraRadio.getMcc(), originalTetraRadio.getMnc(),
+                    originalTetraRadio.getValue());
+                copyTetraRadio.setOverlap(originalTetraRadio.overlapProperty().get());
+                return copyTetraRadio;
+            case TETRA_TALKGROUP:
+                TetraTalkgroup originalTetraTalkgroup = (TetraTalkgroup)id;
+                TetraTalkgroup copyTetraTalkgroup = new TetraTalkgroup(originalTetraTalkgroup.getMcc(),
+                    originalTetraTalkgroup.getMnc(), originalTetraTalkgroup.getValue());
+                copyTetraTalkgroup.setOverlap(originalTetraTalkgroup.overlapProperty().get());
+                return copyTetraTalkgroup;
             case PRIORITY:
                 Priority originalPriority = (Priority)id;
                 Priority copyPriority = new Priority();
@@ -107,6 +155,8 @@ public class AliasFactory
                     originalRadioRange.getMaxRadio());
                 copyRadioRange.setOverlap(originalRadioRange.overlapProperty().get());
                 return copyRadioRange;
+            case DO_NOT_FOLLOW:
+                return new DoNotFollow();
             case RECORD:
                 return new Record();
             case SITE:
@@ -120,6 +170,12 @@ public class AliasFactory
                 copyUserStatusID.setStatus(originalUserStatusID.getStatus());
                 copyUserStatusID.setOverlap(originalUserStatusID.overlapProperty().get());
                 return copyUserStatusID;
+            case DMR_TIMESLOT_TALKGROUP:
+                DMRTimeslotTalkgroup originalTimeslotTalkgroup = (DMRTimeslotTalkgroup)id;
+                DMRTimeslotTalkgroup copyTimeslotTalkgroup = new DMRTimeslotTalkgroup(originalTimeslotTalkgroup.getValue(),
+                    originalTimeslotTalkgroup.getTimeslot());
+                copyTimeslotTalkgroup.setOverlap(originalTimeslotTalkgroup.overlapProperty().get());
+                return copyTimeslotTalkgroup;
             case TALKGROUP:
                 Talkgroup originalTalkgroup = (Talkgroup)id;
                 Talkgroup copyTalkgroup = new Talkgroup(originalTalkgroup.getProtocol(), originalTalkgroup.getValue());
@@ -199,6 +255,7 @@ public class AliasFactory
         copy.setColor(original.getColor());
         copy.setIconName(original.getIconName());
         copy.setRecordable(original.isRecordable());
+        copy.setDoNotFollow(original.isDoNotFollow());
         return copy;
     }
 

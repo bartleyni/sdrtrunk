@@ -21,11 +21,12 @@ package io.github.dsheirer.gui.playlist.channel;
 
 import com.google.common.base.Joiner;
 import io.github.dsheirer.controller.channel.Channel;
+import io.github.dsheirer.gui.control.AccessibilityUtil;
 import io.github.dsheirer.gui.playlist.IAliasListRefreshListener;
 import io.github.dsheirer.module.decode.DecoderFactory;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.playlist.PlaylistManager;
-import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.source.tuner.manager.TunerManager;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -79,7 +80,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
     private final static Logger mLog = LoggerFactory.getLogger(ChannelEditor.class);
     private PlaylistManager mPlaylistManager;
     private TunerManager mTunerManager;
-    private UserPreferences mUserPreferences;
+    private Settings mSettings;
     private TableView<Channel> mChannelTableView;
     private Label mPlaceholderLabel;
     private MenuButton mNewButton;
@@ -102,14 +103,14 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
      * Constructs an instance
      * @param playlistManager containing playlists and channel configurations
      */
-    public ChannelEditor(PlaylistManager playlistManager, TunerManager tunerManager, UserPreferences userPreferences)
+    public ChannelEditor(PlaylistManager playlistManager, TunerManager tunerManager, Settings settings)
     {
         mPlaylistManager = playlistManager;
         mPlaylistManager.addAliasListRefreshListener(this);
         mTunerManager = tunerManager;
-        mUserPreferences = userPreferences;
+        mSettings = settings;
         mUnknownConfigurationEditor = new UnknownConfigurationEditor(mPlaylistManager, mTunerManager,
-                userPreferences, this);
+                settings, this);
 
         HBox channelsBox = new HBox();
         channelsBox.setSpacing(10.0);
@@ -215,7 +216,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
                     if(editor == null)
                     {
                         editor = ChannelConfigurationEditorFactory.getEditor(channelDecoderType, mPlaylistManager,
-                            mTunerManager, mUserPreferences, this);
+                            mTunerManager, mSettings, this);
 
                         if(editor != null)
                         {
@@ -336,6 +337,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
             searchBox.setSpacing(5);
             searchBox.setAlignment(Pos.CENTER);
             Label searchLabel = new Label("Search:");
+            searchLabel.setLabelFor(getSearchField());
             searchLabel.setAlignment(Pos.CENTER_RIGHT);
             searchBox.getChildren().addAll(searchLabel, getSearchField());
 
@@ -343,6 +345,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
             viewBox.setSpacing(5);
             viewBox.setAlignment(Pos.CENTER);
             Label viewLabel = new Label("View Channels:");
+            AccessibilityUtil.labelGroup(viewLabel, getViewSegmentedButton());
             viewBox.getChildren().addAll(viewLabel, getViewSegmentedButton());
 
             mSearchAndViewBox.getChildren().addAll(searchBox, viewBox);
@@ -409,6 +412,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
         if(mChannelTableView == null)
         {
             mChannelTableView = new TableView<>();
+            mChannelTableView.setAccessibleText("Channels");
 
             TableColumn<Channel,Boolean> playingColumn = new TableColumn("Playing");
             playingColumn.setPrefWidth(75);
@@ -425,12 +429,14 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
                         if(empty || item == null || !item)
                         {
                             setGraphic(null);
+                            setAccessibleText(empty ? null : "No");
                         }
                         else
                         {
                             IconNode iconNode = new IconNode(FontAwesome.CHECK);
                             iconNode.setFill(Color.GREEN);
                             setGraphic(iconNode);
+                            setAccessibleText("Yes");
                         }
                     }
                 };
@@ -453,12 +459,14 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
                         if(empty || item == null || !item)
                         {
                             setGraphic(null);
+                            setAccessibleText(empty ? null : "No");
                         }
                         else
                         {
                             IconNode iconNode = new IconNode(FontAwesome.CHECK);
                             iconNode.setFill(Color.GREEN);
                             setGraphic(iconNode);
+                            setAccessibleText("Yes");
                         }
                     }
                 };
@@ -546,7 +554,7 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
             decodersItem.setDisable(true);
             mNewButton.getItems().addAll(decodersItem, new SeparatorMenuItem());
 
-            for(DecoderType decoderType: DecoderType.PRIMARY_DECODERS)
+            for(DecoderType decoderType: DecoderType.getSortedPrimaryDecoders())
             {
                 if(decoderType == DecoderType.P25_PHASE2)
                 {

@@ -42,6 +42,28 @@ public class UnconfirmedDataBlock extends DataBlock
     }
 
     /**
+     * Constructs an unconfirmed data block using soft decision Viterbi decoding.
+     * @param deinterleavedSoftSymbols 98 deinterleaved soft symbols for the 196-bit data block.
+     */
+    public UnconfirmedDataBlock(float[] deinterleavedSoftSymbols)
+    {
+        this(deinterleavedSoftSymbols, null, false);
+    }
+
+    /**
+     * Constructs an unconfirmed data block using soft decision Viterbi decoding.
+     * @param deinterleavedSoftSymbols 98 deinterleaved soft symbols for the 196-bit data block.
+     * @param deinterleavedReliabilities for each deinterleaved soft symbol to weight the soft decision decoding, or null.
+     * @param phaseWrapped true when the soft symbols are phase wrapped to +/- PI (ie P25 LSM).
+     */
+    public UnconfirmedDataBlock(float[] deinterleavedSoftSymbols, float[] deinterleavedReliabilities,
+                                boolean phaseWrapped)
+    {
+        mDecodedMessage = VITERBI_HALF_RATE_DECODER.decodeSoft(deinterleavedSoftSymbols, deinterleavedReliabilities,
+                phaseWrapped);
+    }
+
+    /**
      * Message payload
      */
     @Override
@@ -60,7 +82,8 @@ public class UnconfirmedDataBlock extends DataBlock
     }
 
     /**
-     * Indicates if this data block passes any block-level CRC.
+     * Indicates if this data block passes any block-level CRC.  Unconfirmed data blocks don't have a block CRC.  The
+     * packet CRC in the last block covers all of the blocks and is checked by PDUSequence.isPacketCRCValid().
      * @return true always for unconfirmed data blocks.
      */
     @Override

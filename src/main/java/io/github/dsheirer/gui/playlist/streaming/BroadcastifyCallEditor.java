@@ -22,6 +22,7 @@ package io.github.dsheirer.gui.playlist.streaming;
 import io.github.dsheirer.audio.broadcast.BroadcastServerType;
 import io.github.dsheirer.audio.broadcast.broadcastify.BroadcastifyCallBroadcaster;
 import io.github.dsheirer.audio.broadcast.broadcastify.BroadcastifyCallConfiguration;
+import io.github.dsheirer.gui.control.AccessibleToggleSwitch;
 import io.github.dsheirer.gui.control.IntegerTextField;
 import io.github.dsheirer.playlist.PlaylistManager;
 import javafx.geometry.HPos;
@@ -31,6 +32,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.GridPane;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +51,8 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
     private TextField mHostTextField;
     private GridPane mEditorPane;
     private ToggleSwitch mTestEnabledToggleSwitch;
+    private ToggleSwitch mHealthReportsToggleSwitch;
+    private ToggleSwitch mIncludeInterconnectToggleSwitch;
     private IntegerTextField mTestIntervalTextField;
 
     /**
@@ -71,6 +75,8 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
         getMaxAgeTextField().setDisable(item == null);
         getTestEnabledToggleSwitch().setDisable(item == null);
         getTestIntervalTextField().setDisable(item == null);
+        getHealthReportsToggleSwitch().setDisable(item == null);
+        getIncludeInterconnectToggleSwitch().setDisable(item == null);
 
         if(item != null)
         {
@@ -80,6 +86,8 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getMaxAgeTextField().set((int)(item.getMaximumRecordingAge() / 1000));
             getTestEnabledToggleSwitch().setSelected(item.isTestEnabled());
             getTestIntervalTextField().set(item.getTestInterval());
+            getHealthReportsToggleSwitch().setSelected(item.isHealthReports());
+            getIncludeInterconnectToggleSwitch().setSelected(item.isIncludeTelephoneInterconnect());
         }
         else
         {
@@ -89,6 +97,8 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getMaxAgeTextField().set(0);
             getTestEnabledToggleSwitch().setSelected(false);
             getTestIntervalTextField().set(15);
+            getHealthReportsToggleSwitch().setSelected(true);
+            getIncludeInterconnectToggleSwitch().setSelected(false);
         }
 
         modifiedProperty().set(false);
@@ -111,6 +121,8 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             getItem().setMaximumRecordingAge(getMaxAgeTextField().get() * 1000);
             getItem().setTestEnabled(getTestEnabledToggleSwitch().isSelected());
             getItem().setTestInterval(getTestIntervalTextField().get());
+            getItem().setHealthReports(getHealthReportsToggleSwitch().isSelected());
+            getItem().setIncludeTelephoneInterconnect(getIncludeInterconnectToggleSwitch().isSelected());
         }
 
         super.save();
@@ -133,6 +145,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             int row = 0;
 
             Label formatLabel = new Label("Format");
+            formatLabel.setLabelFor(getFormatField());
             GridPane.setHalignment(formatLabel, HPos.RIGHT);
             GridPane.setConstraints(formatLabel, 0, row);
             mEditorPane.getChildren().add(formatLabel);
@@ -141,6 +154,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getFormatField());
 
             Label enabledLabel = new Label("Enabled");
+            enabledLabel.setLabelFor(getEnabledSwitch());
             GridPane.setHalignment(enabledLabel, HPos.RIGHT);
             GridPane.setConstraints(enabledLabel, 2, row);
             mEditorPane.getChildren().add(enabledLabel);
@@ -149,6 +163,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getEnabledSwitch());
 
             Label systemLabel = new Label("Name");
+            systemLabel.setLabelFor(getNameTextField());
             GridPane.setHalignment(systemLabel, HPos.RIGHT);
             GridPane.setConstraints(systemLabel, 0, ++row);
             mEditorPane.getChildren().add(systemLabel);
@@ -157,6 +172,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getNameTextField());
 
             Label apiKeyLabel = new Label("API Key");
+            apiKeyLabel.setLabelFor(getApiKeyTextField());
             GridPane.setHalignment(apiKeyLabel, HPos.RIGHT);
             GridPane.setConstraints(apiKeyLabel, 0, ++row);
             mEditorPane.getChildren().add(apiKeyLabel);
@@ -165,6 +181,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getApiKeyTextField());
 
             Label systemIdLabel = new Label("System ID");
+            systemIdLabel.setLabelFor(getSystemIdTextField());
             GridPane.setHalignment(systemIdLabel, HPos.RIGHT);
             GridPane.setConstraints(systemIdLabel, 0, ++row);
             mEditorPane.getChildren().add(systemIdLabel);
@@ -173,6 +190,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getSystemIdTextField());
 
             Label hostLabel = new Label("Broadcastify URL");
+            hostLabel.setLabelFor(getHostTextField());
             GridPane.setHalignment(hostLabel, HPos.RIGHT);
             GridPane.setConstraints(hostLabel, 0, ++row);
             mEditorPane.getChildren().add(hostLabel);
@@ -181,6 +199,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getHostTextField());
 
             Label maxAgeLabel = new Label("Max Recording Age (seconds)");
+            maxAgeLabel.setLabelFor(getMaxAgeTextField());
             GridPane.setHalignment(maxAgeLabel, HPos.RIGHT);
             GridPane.setConstraints(maxAgeLabel, 0, ++row);
             mEditorPane.getChildren().add(maxAgeLabel);
@@ -189,6 +208,7 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getMaxAgeTextField());
 
             Label testEnabledLabel = new Label("Send Periodic Keep-Alive");
+            testEnabledLabel.setLabelFor(getTestEnabledToggleSwitch());
             GridPane.setHalignment(testEnabledLabel, HPos.RIGHT);
             GridPane.setConstraints(testEnabledLabel, 0, ++row);
             mEditorPane.getChildren().add(testEnabledLabel);
@@ -197,12 +217,33 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
             mEditorPane.getChildren().add(getTestEnabledToggleSwitch());
 
             Label testIntervalLabel = new Label("Ping Interval (minutes)");
+            testIntervalLabel.setLabelFor(getTestIntervalTextField());
             GridPane.setHalignment(testIntervalLabel, HPos.RIGHT);
             GridPane.setConstraints(testIntervalLabel, 3, row);
             mEditorPane.getChildren().add(testIntervalLabel);
 
             GridPane.setConstraints(getTestIntervalTextField(), 4, row);
             mEditorPane.getChildren().add(getTestIntervalTextField());
+
+            Label healthReportsLabel = new Label("Send Health Reports");
+            healthReportsLabel.setLabelFor(getHealthReportsToggleSwitch());
+            healthReportsLabel.setTooltip(getHealthReportsTooltip());
+            GridPane.setHalignment(healthReportsLabel, HPos.RIGHT);
+            GridPane.setConstraints(healthReportsLabel, 0, ++row);
+            mEditorPane.getChildren().add(healthReportsLabel);
+
+            GridPane.setConstraints(getHealthReportsToggleSwitch(), 1, row);
+            mEditorPane.getChildren().add(getHealthReportsToggleSwitch());
+
+            Label includeInterconnectLabel = new Label("Upload Telephone Interconnect");
+            includeInterconnectLabel.setLabelFor(getIncludeInterconnectToggleSwitch());
+            includeInterconnectLabel.setTooltip(getIncludeInterconnectTooltip());
+            GridPane.setHalignment(includeInterconnectLabel, HPos.RIGHT);
+            GridPane.setConstraints(includeInterconnectLabel, 0, ++row);
+            mEditorPane.getChildren().add(includeInterconnectLabel);
+
+            GridPane.setConstraints(getIncludeInterconnectToggleSwitch(), 1, row);
+            mEditorPane.getChildren().add(getIncludeInterconnectToggleSwitch());
 
             GridPane.setConstraints(getTestButton(), 1, ++row);
             mEditorPane.getChildren().add(getTestButton());
@@ -263,13 +304,62 @@ public class BroadcastifyCallEditor extends AbstractBroadcastEditor<Broadcastify
     {
         if(mTestEnabledToggleSwitch == null)
         {
-            mTestEnabledToggleSwitch = new ToggleSwitch();
+            mTestEnabledToggleSwitch = new AccessibleToggleSwitch();
             mTestEnabledToggleSwitch.setDisable(true);
             mTestEnabledToggleSwitch.selectedProperty()
                 .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
         }
 
         return mTestEnabledToggleSwitch;
+    }
+
+    private ToggleSwitch getIncludeInterconnectToggleSwitch()
+    {
+        if(mIncludeInterconnectToggleSwitch == null)
+        {
+            mIncludeInterconnectToggleSwitch = new AccessibleToggleSwitch();
+            mIncludeInterconnectToggleSwitch.setDisable(true);
+            mIncludeInterconnectToggleSwitch.setTooltip(getIncludeInterconnectTooltip());
+            mIncludeInterconnectToggleSwitch.selectedProperty()
+                .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
+        }
+
+        return mIncludeInterconnectToggleSwitch;
+    }
+
+    private static Tooltip getIncludeInterconnectTooltip()
+    {
+        Tooltip tooltip = new Tooltip("Upload telephone interconnect calls (a radio talking to a telephone). They have " +
+            "no talkgroup, so they are uploaded with talkgroup 0 and the radio as the source. Off by default.");
+        tooltip.setWrapText(true);
+        tooltip.setMaxWidth(420);
+        return tooltip;
+    }
+
+    private ToggleSwitch getHealthReportsToggleSwitch()
+    {
+        if(mHealthReportsToggleSwitch == null)
+        {
+            mHealthReportsToggleSwitch = new AccessibleToggleSwitch();
+            mHealthReportsToggleSwitch.setDisable(true);
+            mHealthReportsToggleSwitch.setTooltip(getHealthReportsTooltip());
+            mHealthReportsToggleSwitch.selectedProperty()
+                .addListener((observable, oldValue, newValue) -> modifiedProperty().set(true));
+        }
+
+        return mHealthReportsToggleSwitch;
+    }
+
+    private static Tooltip getHealthReportsTooltip()
+    {
+        Tooltip tooltip = new Tooltip("Every 5 minutes, tell Broadcastify how well this node hears the systems it " +
+            "uploads: whether it's decoding the control channel and the calls it missed. Totals only: no talkgroups, " +
+            "radio IDs or audio.\n\nLeave it on: without reports, Broadcastify can't compare this node with others " +
+            "uploading the same system (it may get a lower priority or be left out), and can't tell you about " +
+            "outages, problems or trends on it.");
+        tooltip.setWrapText(true);
+        tooltip.setMaxWidth(420);
+        return tooltip;
     }
 
     private IntegerTextField getTestIntervalTextField()

@@ -19,7 +19,7 @@
 package io.github.dsheirer.gui.playlist.alias.identifier;
 
 import io.github.dsheirer.alias.id.dcs.Dcs;
-import io.github.dsheirer.module.decode.dcs.DCSCode;
+import io.github.dsheirer.module.decode.squelch.dcs.DCSCode;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -44,6 +44,7 @@ public class DcsEditor extends IdentifierEditor<Dcs>
         gridPane.setHgap(5);
 
         Label typeLabel = new Label("DCS Code");
+        typeLabel.setLabelFor(getDCSCodeComboBox());
         GridPane.setConstraints(typeLabel, 0, 0);
         gridPane.getChildren().add(typeLabel);
 

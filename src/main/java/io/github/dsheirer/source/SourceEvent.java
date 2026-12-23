@@ -45,6 +45,7 @@ public class SourceEvent
         NOTIFICATION_RECORDING_FILE_LOADED,
         NOTIFICATION_SAMPLE_RATE_CHANGE,
         NOTIFICATION_SQUELCH_THRESHOLD,
+        NOTIFICATION_SQUELCH_USER_THRESHOLD,
         NOTIFICATION_SQUELCH_AUTO_TRACK,
         NOTIFICATION_STOP_SAMPLE_STREAM,
         NOTIFICATION_TUNER_SHUTDOWN,
@@ -71,16 +72,26 @@ public class SourceEvent
     private final Number mValue;
     private Source mSource;
     private final String mEventDescription;
+    private final boolean mChannelFiltered;
 
     /**
      * Private constructor.  Use the static constructor methods to create an event.
      */
     public SourceEvent(Event event, Source source, Number value, String eventDescription)
     {
+        this(event, source, value, eventDescription, false);
+    }
+
+    /**
+     * Private constructor.  Use the static constructor methods to create an event.
+     */
+    private SourceEvent(Event event, Source source, Number value, String eventDescription, boolean channelFiltered)
+    {
         mEvent = event;
         mSource = source;
         mValue = value;
         mEventDescription = eventDescription;
+        mChannelFiltered = channelFiltered;
     }
 
     /**
@@ -163,6 +174,16 @@ public class SourceEvent
     public boolean hasValue()
     {
         return mValue != null;
+    }
+
+    /**
+     * Indicates if the source of a sample rate change has already applied the channel filter of the consumer's
+     * channel specification (ChannelSpecification.getChannelFilter()) at this sample rate, so that the consumer can
+     * skip its own baseband channel filter.
+     */
+    public boolean isChannelFiltered()
+    {
+        return mChannelFiltered;
     }
 
     /**
@@ -297,6 +318,19 @@ public class SourceEvent
     }
 
     /**
+     * Creates a new sample rate change event
+     *
+     * @param sampleRate in hertz
+     * @param channelFiltered true if the source has applied the consumer's channel filter at this sample rate
+     * @param eventDescription to include with the event
+     */
+    public static SourceEvent sampleRateChange(double sampleRate, boolean channelFiltered, String eventDescription)
+    {
+        return new SourceEvent(Event.NOTIFICATION_SAMPLE_RATE_CHANGE, null, sampleRate, eventDescription,
+            channelFiltered);
+    }
+
+    /**
      * Creates a new channel sample rate change event
      *
      * @param sampleRate in hertz
@@ -426,6 +460,17 @@ public class SourceEvent
     public static SourceEvent squelchThreshold(Source source, double thresholdDb)
     {
         return new SourceEvent(Event.NOTIFICATION_SQUELCH_THRESHOLD, source, thresholdDb);
+    }
+
+    /**
+     * Creates a new squelch user threshold notification, which is the setting to save after a user change request.  This
+     * can differ from the current squelch threshold when auto-tracking the noise floor.
+     * @param thresholdDb setting
+     * @return new source event
+     */
+    public static SourceEvent squelchUserThreshold(double thresholdDb)
+    {
+        return new SourceEvent(Event.NOTIFICATION_SQUELCH_USER_THRESHOLD, null, thresholdDb);
     }
 
     /**

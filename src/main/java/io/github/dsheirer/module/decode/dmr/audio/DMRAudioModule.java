@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2024 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -35,6 +35,8 @@ import io.github.dsheirer.identifier.tone.ToneIdentifierMessage;
 import io.github.dsheirer.identifier.tone.ToneSequence;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.message.IMessageProvider;
+import io.github.dsheirer.module.decode.config.AccessCodeFilter;
+import io.github.dsheirer.module.decode.dmr.DMRColorCodeGate;
 import io.github.dsheirer.module.decode.dmr.identifier.DMRToneIdentifier;
 import io.github.dsheirer.module.decode.dmr.message.data.header.PiHeader;
 import io.github.dsheirer.module.decode.dmr.message.data.header.VoiceHeader;
@@ -45,12 +47,13 @@ import io.github.dsheirer.module.decode.dmr.message.voice.VoiceEMBMessage;
 import io.github.dsheirer.module.decode.dmr.message.voice.VoiceMessage;
 import io.github.dsheirer.module.decode.dmr.message.voice.embedded.EmbeddedEncryptionParameters;
 import io.github.dsheirer.module.decode.dmr.sync.DMRSyncPattern;
-import io.github.dsheirer.preference.UserPreferences;
+import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.protocol.Protocol;
 import io.github.dsheirer.sample.Listener;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import jmbe.frame.CorrectedAMBEFrame;
 import jmbe.iface.IAudioWithMetadata;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,7 +67,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
     private SquelchStateListener mSquelchStateListener = new SquelchStateListener();
     private ToneMetadataProcessor mToneMetadataProcessor = new ToneMetadataProcessor();
     private Listener<IdentifierUpdateNotification> mIdentifierUpdateNotificationListener;
-    private List<byte[]> mQueuedAmbeFrames = new ArrayList<>();
+    private List<AmbeFrame> mQueuedAmbeFrames = new ArrayList<>();
     private boolean mEncryptedCallStateEstablished = false;
     private boolean mEncryptedCall = false;
     private Listener<IMessage> mMessageListener;
@@ -74,16 +77,27 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
     private boolean mHandheldCall = false;
     private long mLastVoiceTimestamp = 0;
     private final Listener<IdentifierUpdateNotification> mIdentifierUpdateInterceptor = this::interceptIdentifierUpdate;
+    private DMRColorCodeGate mColorCodeGate = new DMRColorCodeGate(null);
 
     /**
      * Constructs an instance
-     * @param userPreferences for JMBE library location
+     * @param settings for JMBE library location
      * @param aliasList for audio
      * @param timeslot for this audio module
      */
-    public DMRAudioModule(UserPreferences userPreferences, AliasList aliasList, int timeslot)
+    public DMRAudioModule(Settings settings, AliasList aliasList, int timeslot)
     {
-        super(userPreferences, aliasList, timeslot);
+        super(settings, aliasList, timeslot);
+    }
+
+    /**
+     * Sets the color code (CC) filter for the audio path, so that voice from a co-channel transmitter with a different
+     * color code is not decoded into the call audio.
+     * @param colorCodeFilter to apply, or null to pass all audio.
+     */
+    public void setColorCodeFilter(AccessCodeFilter colorCodeFilter)
+    {
+        mColorCodeGate = new DMRColorCodeGate(colorCodeFilter);
     }
 
     /**
@@ -153,6 +167,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
         mQueuedAmbeFrames.clear();
         mHandheldCall = false;
         mLastVoiceTimestamp = 0;
+        mColorCodeGate.reset();
     }
 
     @Override
@@ -161,12 +176,25 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
     }
 
     /**
-     * Processes DMR AMBE audio frames and signalling messages.
+     * Processes DMR AMBE audio frames and signaling messages.
      */
     public void receive(IMessage message)
     {
         if(hasAudioCodec() && message.getTimeslot() == getTimeslot())
         {
+            //Color code filter: drop bursts from co-channel transmitters with a non-matching color code
+            if(!mColorCodeGate.passes(message))
+            {
+                return;
+            }
+
+            //Ignore voice messages where none of the AMBE voice frames pass error detection, so that invalid voice
+            //messages (ie false sync detections) don't produce audio or establish the encryption state.
+            if(message instanceof VoiceMessage voiceMessage && !voiceMessage.isValid())
+            {
+                return;
+            }
+
             //Handheld (simplex/direct mode) transmissions: a voice gap indicates a new transmission when the previous
             //transmission's terminator was missed, so start a new audio segment.
             if(message instanceof VoiceMessage handheldVoice &&
@@ -186,28 +214,14 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
             //Attempt to set the audio encryption state from certain types of messages
             if(!mEncryptedCallStateEstablished)
             {
-                //Both Motorola and Hytera signal their Basic Privacy (BP) scrambling in some of the Voice B-F frames
-                //in the EMB field.
-                if(message instanceof VoiceEMBMessage voice)
+                //Motorola and Hytera signal Basic Privacy (BP) parameters in the voice frame F single burst.  The EMB
+                //PI bit is the pre-emption and power control indicator (TS 102 361-1 9.3.2), not an encryption flag,
+                //so other voice frames leave the state to the link control or PI header.
+                if(message instanceof VoiceEMBMessage voice && voice.hasEmbeddedParameters() &&
+                        voice.getEmbeddedParameters().getShortBurst() instanceof EmbeddedEncryptionParameters)
                 {
-                    if(voice.hasEmbeddedParameters() &&
-                       voice.getEmbeddedParameters().getShortBurst() instanceof EmbeddedEncryptionParameters)
-                    {
-                        mEncryptedCallStateEstablished = true;
-                        mEncryptedCall = true;
-                    }
-                    else if(voice.getEMB().isValid())
-                    {
-                        mEncryptedCallStateEstablished = true;
-                        mEncryptedCall = voice.getEMB().isEncrypted();
-                    }
-                    //Direct mode (DCDM) fallback: if no valid EMB, header or link control established the encryption
-                    //state by the end of the first voice superframe, assume that the call is unencrypted.
-                    else if(voice.getSyncPattern() == DMRSyncPattern.DIRECT_VOICE_FRAME_F)
-                    {
-                        mEncryptedCallStateEstablished = true;
-                        mEncryptedCall = false;
-                    }
+                    mEncryptedCallStateEstablished = true;
+                    mEncryptedCall = true;
                 }
                 else if(message instanceof VoiceHeader vh && vh.getLCMessage() instanceof AbstractVoiceChannelUser vcu &&
                         vcu.isValid())
@@ -229,6 +243,16 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
                     mEncryptedCallStateEstablished = true;
                     mEncryptedCall = avcu.getServiceOptions().isEncrypted();
                 }
+                //Direct mode (DCDM) fallback: when no voice header, PI header, link control or encryption parameters
+                //established the encryption state by the end of the first voice superframe (frame F, which carries any
+                //Basic Privacy parameters and is checked first above), assume that the call is clear.  Without this, a
+                //handheld call whose link control isn't decoded (weak signal, missed header) never produces audio.
+                else if(message instanceof VoiceEMBMessage voice &&
+                        voice.getSyncPattern() == DMRSyncPattern.DIRECT_VOICE_FRAME_F)
+                {
+                    mEncryptedCallStateEstablished = true;
+                    mEncryptedCall = false;
+                }
 
                 if(mEncryptedCall)
                 {
@@ -238,7 +262,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
 
             //Queue or process audio frames.  Note: audio frames are held/queued until encrypted state is established
             //before any audio is generated for the audio segment.
-            if(message instanceof VoiceMessage voiceMessage)
+            if(message instanceof VoiceMessage voiceMessage && voiceMessage.isValid())
             {
                 if(mEncryptedCallStateEstablished && mEncryptedCall)
                 {
@@ -247,13 +271,23 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
                 else
                 {
                     List<byte[]> frames = voiceMessage.getAMBEFrames();
-                    for(byte[] frame: frames)
+
+                    //Frames are error corrected for the voice quality measure.  A JMBE library (version 3+) also
+                    //synthesizes audio from the corrected frames.
+                    List<CorrectedAMBEFrame> correctedFrames = voiceMessage.getCorrectedAMBEFrames();
+
+                    for(int x = 0; x < frames.size(); x++)
                     {
-                        processAudio(frame, message.getTimestamp());
+                        processAudio(new AmbeFrame(frames.get(x), correctedFrames.get(x)), message.getTimestamp());
                     }
                 }
             }
-            else if(message instanceof Terminator)
+            else if(message instanceof VoiceHeader voiceHeader && voiceHeader.isValid())
+            {
+                //Clear any queued audio frames received prior to the voice header
+                mQueuedAmbeFrames.clear();
+            }
+            else if(message instanceof Terminator terminator && terminator.isValid())
             {
                 reset();
             }
@@ -264,7 +298,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
      * Processes the audio frame.  Queues the frame until encryption state is determined.  Once determined, the audio
      * frames are dequeued and audio is generated.
      */
-    private void processAudio(byte[] frame, long timestamp)
+    private void processAudio(AmbeFrame frame, long timestamp)
     {
         if(mEncryptedCallStateEstablished)
         {
@@ -279,7 +313,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
                 {
                     if(!mEncryptedCall)
                     {
-                        for(byte[] queuedFrame: mQueuedAmbeFrames)
+                        for(AmbeFrame queuedFrame: mQueuedAmbeFrames)
                         {
                             produceAudio(queuedFrame, timestamp);
                         }
@@ -299,12 +333,13 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
         }
     }
 
-    private void produceAudio(byte[] frame, long timestamp)
+    private void produceAudio(AmbeFrame frame, long timestamp)
     {
         try
         {
-            IAudioWithMetadata audioWithMetadata = getAudioCodec().getAudioWithMetadata(frame);
+            IAudioWithMetadata audioWithMetadata = getAudioWithMetadata(frame.frame(), frame.correctedFrame());
             addAudio(audioWithMetadata.getAudio());
+            addVoiceFrameErrors(frame.correctedFrame().getErrors()[0]);
             processMetadata(audioWithMetadata, timestamp);
         }
         catch(Exception e)
@@ -413,6 +448,7 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
             if(event.getTimeslot() == getTimeslot() && event.getSquelchState() == SquelchState.SQUELCH)
             {
                 closeAudioSegment();
+                reset();
             }
         }
     }
@@ -474,4 +510,11 @@ public class DMRAudioModule extends AmbeAudioModule implements IdentifierUpdateP
             mCurrentTone = null;
         }
     }
+
+    /**
+     * AMBE voice frame as transmitted, with the optional error corrected version of the frame.
+     * @param frame bytes as transmitted
+     * @param correctedFrame for the frame, or null when the JMBE library can't synthesize from corrected frames
+     */
+    private record AmbeFrame(byte[] frame, CorrectedAMBEFrame correctedFrame) {}
 }

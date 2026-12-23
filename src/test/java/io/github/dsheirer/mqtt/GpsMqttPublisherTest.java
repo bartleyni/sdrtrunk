@@ -32,7 +32,7 @@ import io.github.dsheirer.module.decode.dmr.event.DMRDecodeEvent;
 import io.github.dsheirer.module.decode.event.DecodeEvent;
 import io.github.dsheirer.module.decode.event.DecodeEventType;
 import io.github.dsheirer.module.decode.event.PlottableDecodeEvent;
-import io.github.dsheirer.preference.mqtt.MqttPreference;
+import io.github.dsheirer.settings.mqtt.MqttSettings;
 import io.github.dsheirer.protocol.Protocol;
 import io.moquette.broker.Server;
 import io.moquette.broker.config.MemoryConfig;
@@ -45,7 +45,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.paho.client.mqttv3.MqttClient;
-import org.jdesktop.swingx.mapviewer.GeoPosition;
+import io.github.dsheirer.map.GeoPosition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,13 +71,13 @@ public class GpsMqttPublisherTest
     private final BlockingQueue<String> mReceivedTexts = new LinkedBlockingQueue<>();
 
     /**
-     * Preference stub that doesn't touch the user's stored preferences.
+     * Settings stub that doesn't touch the user's stored settings.
      */
-    private class TestPreference extends MqttPreference
+    private class TestSettings extends MqttSettings
     {
         private final Set<Integer> mDestinationIds;
 
-        TestPreference(Set<Integer> destinationIds)
+        TestSettings(Set<Integer> destinationIds)
         {
             super(null);
             mDestinationIds = destinationIds;
@@ -150,7 +150,7 @@ public class GpsMqttPublisherTest
     @Test
     void publishesPositionAsJson() throws Exception
     {
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of()));
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of()));
 
         try
         {
@@ -177,7 +177,7 @@ public class GpsMqttPublisherTest
     @Test
     void filtersOnDestinationId() throws Exception
     {
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of(5057)));
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of(5057)));
 
         try
         {
@@ -199,7 +199,7 @@ public class GpsMqttPublisherTest
     @Test
     void ignoresNonDmrEvents() throws Exception
     {
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of()));
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of()));
 
         try
         {
@@ -249,7 +249,7 @@ public class GpsMqttPublisherTest
     void publishesEmergencyAlarmWithLastPosition() throws Exception
     {
         //Filter does not match the alarm destination - alarms must still be published
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of(5057)));
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of(5057)));
 
         try
         {
@@ -304,7 +304,7 @@ public class GpsMqttPublisherTest
         gatewayAlias.addAliasID(new Radio(Protocol.DMR, 234999));
         aliasModel.addAlias(gatewayAlias);
 
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of()), aliasModel);
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of()), aliasModel);
 
         try
         {
@@ -327,7 +327,7 @@ public class GpsMqttPublisherTest
     void publishesTextMessages() throws Exception
     {
         //Destination filter doesn't match - text messages are still published to the text topic
-        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestPreference(Set.of(5057)));
+        GpsMqttPublisher publisher = new GpsMqttPublisher(new TestSettings(Set.of(5057)));
 
         try
         {
@@ -369,9 +369,9 @@ public class GpsMqttPublisherTest
     @Test
     void parsesDestinationIds()
     {
-        assertEquals(Set.of(5057, 310999), MqttPreference.parseIds(" 5057, 310999 "));
-        assertEquals(Set.of(1, 2, 3), MqttPreference.parseIds("1;2 3"));
-        assertTrue(MqttPreference.parseIds("").isEmpty());
-        assertEquals(Set.of(12), MqttPreference.parseIds("12,abc"));
+        assertEquals(Set.of(5057, 310999), MqttSettings.parseIds(" 5057, 310999 "));
+        assertEquals(Set.of(1, 2, 3), MqttSettings.parseIds("1;2 3"));
+        assertTrue(MqttSettings.parseIds("").isEmpty());
+        assertEquals(Set.of(12), MqttSettings.parseIds("12,abc"));
     }
 }
